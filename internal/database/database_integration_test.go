@@ -1,0 +1,373 @@
+package database_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/1-Million-Club/one-million-backend/internal/config"
+	"github.com/1-Million-Club/one-million-backend/internal/database"
+)
+
+const testDBName = "onemc_test"
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// setupTestDB creates a fresh test database, migrates it up, and returns a pool.
+// It skips the test when no local Postgres is running (`make docker-up`).
+func setupTestDB(t *testing.T) (*pgxpool.Pool, config.DBConfig) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	port, err := strconv.Atoi(envOr("DB_PORT", "5491"))
+	if err != nil {
+		t.Fatalf("invalid DB_PORT: %v", err)
+	}
+	admin := config.DBConfig{
+		Host:     envOr("DB_HOST", "localhost"),
+		Port:     port,
+		User:     envOr("DB_USER", "onemc_owner"),
+		Password: envOr("DB_PASSWORD", "onemc_dev"),
+		Name:     envOr("DB_NAME", "onemc"),
+		SSLMode:  envOr("DB_SSLMODE", "disable"),
+		MaxConns: 2, MinConns: 0, ConnMaxLifetime: time.Minute, AcquireTimeout: 5 * time.Second,
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	adminPool, err := database.Connect(ctx, admin)
+	if err != nil {
+		t.Skipf("no local database (run `make docker-up`): %v", err)
+	}
+	_, _ = adminPool.Exec(ctx, "DROP DATABASE IF EXISTS "+testDBName+" WITH (FORCE)")
+	if _, err := adminPool.Exec(ctx, "CREATE DATABASE "+testDBName); err != nil {
+		adminPool.Close()
+		t.Fatalf("creating test database: %v", err)
+	}
+	adminPool.Close()
+
+	testCfg := admin
+	testCfg.Name = testDBName
+	testCfg.MaxConns = 4
+
+	if err := database.Migrate(ctx, testCfg.DSN(), "up"); err != nil {
+		t.Fatalf("migrating up: %v", err)
+	}
+	pool, err := database.Connect(ctx, testCfg)
+	if err != nil {
+		t.Fatalf("connecting to test database: %v", err)
+	}
+
+	t.Cleanup(func() {
+		pool.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		p, err := database.Connect(ctx, admin)
+		if err != nil {
+			return
+		}
+		defer p.Close()
+		_, _ = p.Exec(ctx, "DROP DATABASE IF EXISTS "+testDBName+" WITH (FORCE)")
+	})
+	return pool, testCfg
+}
+
+func ctx(t *testing.T) context.Context {
+	t.Helper()
+	c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return c
+}
+
+var phoneSeq int
+
+// newMember inserts a member with a unique phone and username.
+func newMember(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	phoneSeq++
+	var id string
+	err := pool.QueryRow(ctx(t),
+		`INSERT INTO member (name, phone, username, intake_year)
+		 VALUES ($1, $2, $3, 2026) RETURNING id`,
+		"Test Member", fmt.Sprintf("+23324%07d", phoneSeq), fmt.Sprintf("Steady Kente %d", phoneSeq),
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("inserting member: %v", err)
+	}
+	return id
+}
+
+func newInvestment(t *testing.T, pool *pgxpool.Pool, memberID string) string {
+	t.Helper()
+	var id string
+	err := pool.QueryRow(ctx(t),
+		`INSERT INTO investment (member_id, amount_minor, investment_date, status, source)
+		 VALUES ($1, 150000, '2027-01-03', 'pending', 'app') RETURNING id`, memberID,
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("inserting investment: %v", err)
+	}
+	return id
+}
+
+func newImportRun(t *testing.T, pool *pgxpool.Pool) int64 {
+	t.Helper()
+	var id int64
+	err := pool.QueryRow(ctx(t),
+		`INSERT INTO import_run (kind, file_sha256, is_dry_run, actor_kind)
+		 VALUES ('backfill', '\x00', false, 'system') RETURNING id`,
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("inserting import run: %v", err)
+	}
+	return id
+}
+
+func mustFail(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected an error containing %q, got none", want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("expected an error containing %q, got: %v", want, err)
+	}
+}
+
+func TestMigrate_DownAndUpAgain(t *testing.T) {
+	pool, cfg := setupTestDB(t)
+	pool.Close()
+
+	for i := 0; i < 3; i++ {
+		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
+			t.Fatalf("down step %d: %v", i+1, err)
+		}
+	}
+	if err := database.Migrate(ctx(t), cfg.DSN(), "up"); err != nil {
+		t.Fatalf("up after full down: %v", err)
+	}
+}
+
+func TestMember_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	id := newMember(t, pool)
+
+	t.Run("member code is generated", func(t *testing.T) {
+		var code string
+		if err := pool.QueryRow(ctx(t), `SELECT code FROM member WHERE id = $1`, id).Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(code, "1MC-") || len(code) != 9 {
+			t.Errorf("code = %q, want 1MC-NNNNN", code)
+		}
+	})
+
+	t.Run("phone must be E.164", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO member (name, phone, username, intake_year) VALUES ('X', '0244000000', 'Some One', 2026)`)
+		mustFail(t, err, "member_phone_check")
+	})
+
+	t.Run("username is unique regardless of case", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO member (name, phone, username, intake_year)
+			 SELECT 'X', '+233249999999', upper(username), 2026 FROM member WHERE id = $1`, id)
+		mustFail(t, err, "member_username_key")
+	})
+
+	t.Run("members are never deleted", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `DELETE FROM member WHERE id = $1`, id)
+		mustFail(t, err, "cannot be deleted")
+	})
+}
+
+func TestInvestment_StatusMoves(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+
+	tests := []struct {
+		name    string
+		path    []string // statuses applied in order after 'pending'
+		wantErr string   // empty means every move must succeed
+	}{
+		{"pending to approved to withdrawn", []string{"approved", "withdrawn"}, ""},
+		{"rejected then resubmitted then approved", []string{"rejected", "pending", "approved"}, ""},
+		{"approved cannot go back to pending", []string{"approved", "pending"}, "cannot move from approved to pending"},
+		{"withdrawn is final", []string{"withdrawn", "pending"}, "withdrawn investment cannot change"},
+		{"rejected cannot be withdrawn", []string{"rejected", "withdrawn"}, "cannot move from rejected to withdrawn"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := newInvestment(t, pool, member)
+			var err error
+			for _, s := range tt.path {
+				_, err = pool.Exec(ctx(t), `UPDATE investment SET status = $1 WHERE id = $2`, s, inv)
+				if err != nil {
+					break
+				}
+			}
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected success, got %v", err)
+				}
+				return
+			}
+			mustFail(t, err, tt.wantErr)
+		})
+	}
+
+	t.Run("a void needs a reason and an actor", func(t *testing.T) {
+		inv := newInvestment(t, pool, member)
+		_, err := pool.Exec(ctx(t), `UPDATE investment SET status = 'voided' WHERE id = $1`, inv)
+		mustFail(t, err, "investment_void_check")
+	})
+
+	t.Run("the member never changes", func(t *testing.T) {
+		inv := newInvestment(t, pool, member)
+		other := newMember(t, pool)
+		_, err := pool.Exec(ctx(t), `UPDATE investment SET member_id = $1 WHERE id = $2`, other, inv)
+		mustFail(t, err, "are fixed")
+	})
+
+	t.Run("investments are never deleted", func(t *testing.T) {
+		inv := newInvestment(t, pool, member)
+		_, err := pool.Exec(ctx(t), `DELETE FROM investment WHERE id = $1`, inv)
+		mustFail(t, err, "cannot be deleted")
+	})
+}
+
+func TestInvestment_Backfill(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+	run := newImportRun(t, pool)
+
+	insert := func(month string) error {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO investment (member_id, amount_minor, investment_date, status, source, import_run_id, backfill_month)
+			 VALUES ($1, 150000, $2::date + 14, 'approved', 'backfill', $3, $2::date)`, member, month, run)
+		return err
+	}
+
+	if err := insert("2026-03-01"); err != nil {
+		t.Fatalf("first backfill row: %v", err)
+	}
+	t.Run("one entry per member per month", func(t *testing.T) {
+		mustFail(t, insert("2026-03-01"), "investment_member_backfill_month_key")
+	})
+	t.Run("backfill month is the 1st", func(t *testing.T) {
+		mustFail(t, insert("2026-04-02"), "investment_backfill_month_check")
+	})
+	t.Run("app entries carry no import run", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO investment (member_id, amount_minor, investment_date, status, source, import_run_id)
+			 VALUES ($1, 1000, '2027-01-01', 'pending', 'app', $2)`, member, run)
+		mustFail(t, err, "investment_backfill_run_check")
+	})
+}
+
+func TestInsertOnly_RevisionsAndAudit(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+	inv := newInvestment(t, pool, member)
+
+	var revID int64
+	err := pool.QueryRow(ctx(t),
+		`INSERT INTO investment_revision (investment_id, kind, status_after, changes, actor_kind, by_member_id, reason_note)
+		 VALUES ($1, 'submitted', 'pending', '{"note": ["", "my note"]}', 'member', $2, 'private')
+		 RETURNING id`, inv, member).Scan(&revID)
+	if err != nil {
+		t.Fatalf("inserting revision: %v", err)
+	}
+
+	t.Run("revision update refused", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE investment_revision SET kind = 'approved' WHERE id = $1`, revID)
+		mustFail(t, err, "insert-only")
+	})
+	t.Run("revision delete refused", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `DELETE FROM investment_revision WHERE id = $1`, revID)
+		mustFail(t, err, "insert-only")
+	})
+	t.Run("actor must match its column", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO investment_revision (investment_id, kind, status_after, actor_kind)
+			 VALUES ($1, 'approved', 'approved', 'admin')`, inv)
+		mustFail(t, err, "investment_revision_actor_check")
+	})
+	t.Run("audit update refused", func(t *testing.T) {
+		var auditID int64
+		err := pool.QueryRow(ctx(t),
+			`INSERT INTO audit_event (action, actor_kind, subject_kind, subject_id, member_id)
+			 VALUES ('member.username_changed', 'member', 'member', $1::text, $1::uuid) RETURNING id`, member).Scan(&auditID)
+		mustFail(t, err, "audit_event_actor_check") // member actor without by_member_id
+
+		err = pool.QueryRow(ctx(t),
+			`INSERT INTO audit_event (action, actor_kind, by_member_id, subject_kind, subject_id, member_id)
+			 VALUES ('member.username_changed', 'member', $1::uuid, 'member', $1::text, $1::uuid) RETURNING id`, member).Scan(&auditID)
+		if err != nil {
+			t.Fatalf("inserting audit event: %v", err)
+		}
+		_, err = pool.Exec(ctx(t), `UPDATE audit_event SET action = 'member.erased' WHERE id = $1`, auditID)
+		mustFail(t, err, "insert-only")
+	})
+
+	t.Run("erasure may clear personal fields", func(t *testing.T) {
+		tx, err := pool.Begin(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx(t)) }()
+		if _, err := tx.Exec(ctx(t), `SELECT set_config('onemc.erasure', 'on', true)`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx(t),
+			`UPDATE investment_revision SET reason_note = NULL, changes = changes - 'note' WHERE id = $1`, revID)
+		if err != nil {
+			t.Fatalf("erasure update refused: %v", err)
+		}
+	})
+}
+
+func TestMembershipPeriod_EndedIsFinal(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+
+	var cohort string
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO cohort (year, name, starts_on) VALUES (2027, 'Cohort 2027', '2027-01-01') RETURNING id`,
+	).Scan(&cohort); err != nil {
+		t.Fatal(err)
+	}
+	var mp int64
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO membership_period (member_id, cohort_id) VALUES ($1, $2) RETURNING id`, member, cohort,
+	).Scan(&mp); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := pool.Exec(ctx(t),
+		`UPDATE membership_period SET status = 'ended', ended_at = now(), ended_actor_kind = 'system',
+		 ended_reason_code = 'left' WHERE id = $1`, mp)
+	if err != nil {
+		t.Fatalf("ending membership: %v", err)
+	}
+
+	_, err = pool.Exec(ctx(t), `UPDATE membership_period SET status = 'active', ended_at = NULL,
+		ended_actor_kind = NULL, ended_reason_code = NULL WHERE id = $1`, mp)
+	mustFail(t, err, "ended membership cannot change")
+
+	_, err = pool.Exec(ctx(t), `INSERT INTO membership_period (member_id, cohort_id) VALUES ($1, $2)`, member, cohort)
+	mustFail(t, err, "membership_period_member_cohort_key")
+}
