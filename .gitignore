@@ -1,0 +1,12 @@
+# Build output
+bin/
+coverage.out
+coverage.html
+
+# Local config
+.env
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
