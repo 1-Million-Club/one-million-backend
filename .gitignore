@@ -10,3 +10,7 @@ coverage.html
 .idea/
 .vscode/
 .DS_Store
+
+# Sheet exports hold member data. Only fake test fixtures are committed.
+*.csv
+!internal/importer/testdata/*.csv

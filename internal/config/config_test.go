@@ -15,6 +15,10 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("DB_USER", "onemc_owner")
 	t.Setenv("DB_PASSWORD", "p@ss word")
 	t.Setenv("DB_NAME", "onemc")
+	// Clear optional variables a developer's shell may have loaded from .env.
+	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT"} {
+		t.Setenv(k, "")
+	}
 }
 
 func TestLoad_RequiredOnly_UsesDefaults(t *testing.T) {
