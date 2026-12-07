@@ -182,3 +182,12 @@ Based on NIST SP 800-63B-4 (AAL2: inactivity at most 1 hour, overall at most 24 
 | `admin_user (lower(email))` unique, `admin_user (google_sub)` unique | Sign-in matching |
 
 Member sessions (DB-10) stay at a fixed 5 days. App tokens sit in the phone's Keychain or Keystore, not a desktop browser.
+
+## DB-26. Member email
+
+- The cohort sheet has an EMAIL column (column C, where the template had the monthly tier). We store it.
+- `member.email text`: optional, lowercase, a basic format `CHECK`.
+- **Not unique.** Families can share an address, and a shared email must not block an import. The dry run warns about shared emails instead.
+- Personal (DB-5): erasure clears it, and no reporting view includes it.
+- Nothing in V1 sends email. It's kept for later uses such as receipts or account recovery.
+- The sheet has no monthly tier column, so `tier_label` stays empty for now.

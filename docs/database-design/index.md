@@ -50,3 +50,4 @@ Scope and product rules come from `../v1-backend-roadmap.md`. Where the two disa
 | DB-23 | Push tables designed now; extraction and learning videos designed at their own areas after the beta | [03](03-imports-and-shared.md) |
 | DB-24 | Push: `notification` (also the in-app list), `device_token` per phone, `notification_preference`; written in the review transaction with a River job | [03](03-imports-and-shared.md) |
 | DB-25 | Two reporting schemas: `reporting` (codes, usernames) for everyone, `reporting_named` (adds names) for Desmond; separate logins; personal list never exposed | [04](04-reporting.md) |
+| DB-26 | Store member email from the sheet: optional, lowercase, not unique, personal | [01](01-members-identity.md) |

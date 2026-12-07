@@ -151,7 +151,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -186,6 +186,16 @@ func TestMember_Rules(t *testing.T) {
 			`INSERT INTO member (name, phone, username, intake_year)
 			 SELECT 'X', '+233249999999', upper(username), 2026 FROM member WHERE id = $1`, id)
 		mustFail(t, err, "member_username_key")
+	})
+
+	t.Run("email is stored lowercase and checked", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE member SET email = 'Akua@Example.com' WHERE id = $1`, id)
+		mustFail(t, err, "member_email_check")
+		_, err = pool.Exec(ctx(t), `UPDATE member SET email = 'not-an-email' WHERE id = $1`, id)
+		mustFail(t, err, "member_email_check")
+		if _, err = pool.Exec(ctx(t), `UPDATE member SET email = 'akua@example.com' WHERE id = $1`, id); err != nil {
+			t.Fatalf("valid email refused: %v", err)
+		}
 	})
 
 	t.Run("members are never deleted", func(t *testing.T) {

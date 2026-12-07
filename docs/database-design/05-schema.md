@@ -50,6 +50,7 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 | `name` | `text` | not null | P |
 | `phone` | `text` | not null, unique, `CHECK (phone ~ '^\+[1-9][0-9]{7,14}$')` | P |
 | `username` | `text` | not null, `CHECK (username ~ '^[A-Za-z0-9][A-Za-z0-9 -]{1,22}[A-Za-z0-9]$')` | P |
+| `email` | `text` | lowercase, format `CHECK`, **not** unique (DB-26) | P |
 | `show_real_name` | `boolean` | not null, default false | |
 | `intake_year` | `smallint` | not null | |
 | `target_year` | `smallint` | null until first set | |
@@ -60,7 +61,7 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 | `erased_at` | `timestamptz` | set by erasure | |
 | `created_at`, `updated_at` | `timestamptz` | not null | |
 
-Indexes: `unique (lower(username))` — clash and edit checks. `unique (phone)` — OTP lookup and import match. `unique (code)`.
+Indexes: `(email) where email is not null` — support lookups and the shared-email warning. Indexes: `unique (lower(username))` — clash and edit checks. `unique (phone)` — OTP lookup and import match. `unique (code)`.
 
 ### `membership_period` [F]
 
