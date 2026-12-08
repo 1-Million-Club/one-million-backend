@@ -36,16 +36,17 @@ const (
 
 // Reason codes for refused rows and warnings. Stable: they're stored in import_row_error.
 const (
-	ReasonMissingName    = "missing_name"
-	ReasonMissingPhone   = "missing_phone"
-	ReasonInvalidPhone   = "invalid_phone"
-	ReasonDuplicatePhone = "duplicate_phone_in_file"
-	ReasonInvalidAmount  = "invalid_amount"
-	WarningInvalidEmail  = "invalid_email_ignored"
-	WarningSharedEmail   = "email_shared_with_other_rows"
-	defaultPhoneRegion   = "GH"
-	totalsRowName        = "total"
-	monthsInYear         = 12
+	ReasonMissingName     = "missing_name"
+	ReasonMissingPhone    = "missing_phone"
+	ReasonInvalidPhone    = "invalid_phone"
+	ReasonDuplicatePhone  = "duplicate_phone_in_file"
+	ReasonInvalidAmount   = "invalid_amount"
+	WarningInvalidEmail   = "invalid_email_ignored"
+	WarningSharedEmail    = "email_shared_with_other_rows"
+	WarningCountryAssumed = "country_code_assumed"
+	defaultPhoneRegion    = "GH"
+	totalsRowName         = "total"
+	monthsInYear          = 12
 )
 
 // ColumnC says what the sheet's third column holds.
@@ -120,10 +121,8 @@ func ReadSheet(r io.Reader) (*Sheet, error) {
 		}
 		sheet.Read++
 
-		row, problem, warning := parseRow(line, rec, third)
-		if warning != nil {
-			sheet.Warnings = append(sheet.Warnings, *warning)
-		}
+		row, problem, warnings := parseRow(line, rec, third)
+		sheet.Warnings = append(sheet.Warnings, warnings...)
 		if problem != nil {
 			sheet.Refused = append(sheet.Refused, *problem)
 			continue
@@ -180,7 +179,7 @@ func checkHeader(header []string) (ColumnC, error) {
 	}
 }
 
-func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, *Problem) {
+func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, []Problem) {
 	cell := func(i int) string {
 		if i < len(rec) {
 			return strings.TrimSpace(rec[i])
@@ -197,11 +196,19 @@ func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, *Problem) {
 	if rawPhone == "" {
 		return row, &Problem{Line: line, Column: "PHONE NUMBER", Code: ReasonMissingPhone}, nil
 	}
-	phone, ok := NormalizePhone(rawPhone)
+	phone, region, ok := NormalizePhone(rawPhone)
 	if !ok {
 		return row, &Problem{Line: line, Column: "PHONE NUMBER", Code: ReasonInvalidPhone, Hint: MaskPhone(rawPhone)}, nil
 	}
 	row.Phone = phone
+
+	var warnings []Problem
+	if region != "" {
+		warnings = append(warnings, Problem{
+			Line: line, Column: "PHONE NUMBER", Code: WarningCountryAssumed,
+			Hint: "read as a " + region + " number; the sheet is missing the +",
+		})
+	}
 
 	for m := 0; m < monthsInYear; m++ {
 		amount, err := ParseAmount(cell(colMonth + m))
@@ -214,7 +221,6 @@ func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, *Problem) {
 		}
 	}
 
-	var warning *Problem
 	raw := cell(colThird)
 	switch {
 	case raw == "":
@@ -224,15 +230,20 @@ func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, *Problem) {
 		if email, ok := normalizeEmail(raw); ok {
 			row.Email = email
 		} else {
-			warning = &Problem{Line: line, Column: "EMAIL", Code: WarningInvalidEmail}
+			warnings = append(warnings, Problem{Line: line, Column: "EMAIL", Code: WarningInvalidEmail})
 		}
 	}
-	return row, nil, warning
+	return row, nil, warnings
 }
 
 // NormalizePhone turns a local (024…) or international (+233…, +44…) number
-// into E.164. Numbers without a country code are read as Ghanaian.
-func NormalizePhone(raw string) (string, bool) {
+// into E.164. Numbers without a country code are read as Ghanaian first.
+//
+// Spreadsheets often drop the leading + (447911… instead of +447911…). If a
+// number isn't valid as Ghanaian and doesn't start with 0, it is tried once
+// more as international. region is then the country it was read as (for
+// example "US"), so the caller can warn; it is empty when nothing was assumed.
+func NormalizePhone(raw string) (e164, region string, ok bool) {
 	cleaned := strings.Map(func(r rune) rune {
 		if r == '+' || (r >= '0' && r <= '9') {
 			return r
@@ -243,13 +254,19 @@ func NormalizePhone(raw string) (string, bool) {
 		cleaned = "+" + cleaned[2:]
 	}
 	if cleaned == "" {
-		return "", false
+		return "", "", false
 	}
-	num, err := phonenumbers.Parse(cleaned, defaultPhoneRegion)
+	if num, err := phonenumbers.Parse(cleaned, defaultPhoneRegion); err == nil && phonenumbers.IsValidNumber(num) {
+		return phonenumbers.Format(num, phonenumbers.E164), "", true
+	}
+	if strings.HasPrefix(cleaned, "+") || strings.HasPrefix(cleaned, "0") {
+		return "", "", false
+	}
+	num, err := phonenumbers.Parse("+"+cleaned, "")
 	if err != nil || !phonenumbers.IsValidNumber(num) {
-		return "", false
+		return "", "", false
 	}
-	return phonenumbers.Format(num, phonenumbers.E164), true
+	return phonenumbers.Format(num, phonenumbers.E164), phonenumbers.GetRegionCodeForNumber(num), true
 }
 
 // MaskPhone keeps the first six and last two digits: +23324•••••12.

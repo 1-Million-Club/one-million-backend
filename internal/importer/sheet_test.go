@@ -171,24 +171,44 @@ func TestParseAmount(t *testing.T) {
 
 func TestNormalizePhone(t *testing.T) {
 	tests := []struct {
-		in, want string
-		ok       bool
+		in, want, region string
+		ok               bool
 	}{
-		{"024 000 0001", "+233240000001", true},
-		{"0240000001", "+233240000001", true},
-		{"+233 24 000 0001", "+233240000001", true},
-		{"00233240000001", "+233240000001", true},
-		{"+44 7911 123456", "+447911123456", true},
-		{"12345", "", false},
-		{"", "", false},
+		{"024 000 0001", "+233240000001", "", true},
+		{"0240000001", "+233240000001", "", true},
+		{"240000001", "+233240000001", "", true}, // Excel dropped the leading 0
+		{"+233 24 000 0001", "+233240000001", "", true},
+		{"00233240000001", "+233240000001", "", true},
+		{"+44 7911 123456", "+447911123456", "", true},
+		{"447400123456", "+447400123456", "GB", true}, // Excel dropped the +
+		{"12124567890", "+12124567890", "US", true},
+		{"054890159", "", "", false}, // local number with a digit missing: never retried abroad
+		{"12345", "", "", false},
+		{"", "", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {
-			got, ok := importer.NormalizePhone(tt.in)
-			if ok != tt.ok || got != tt.want {
-				t.Errorf("NormalizePhone(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
+			got, region, ok := importer.NormalizePhone(tt.in)
+			if ok != tt.ok || got != tt.want || region != tt.region {
+				t.Errorf("NormalizePhone(%q) = %q, %q, %v; want %q, %q, %v",
+					tt.in, got, region, ok, tt.want, tt.region, tt.ok)
 			}
 		})
+	}
+}
+
+func TestReadSheet_WarnsWhenCountryAssumed(t *testing.T) {
+	header := "NAME,PHONE NUMBER,EMAIL,GROUP,NAME,JANUARY,FEBRUARY,MARCH,APRIL,MAY,JUNE,JULY,AUGUST,SEPTEMBER,OCTOBER,NOVEMBER,DECEMBER\n"
+	sheet, err := importer.ReadSheet(strings.NewReader(header + "Abroad Member,447400123456,,AUREUS,Abroad Member,,,,,,,,,,,,\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sheet.Rows) != 1 || sheet.Rows[0].Phone != "+447400123456" {
+		t.Fatalf("rows = %+v", sheet.Rows)
+	}
+	if len(sheet.Warnings) != 1 || sheet.Warnings[0].Code != importer.WarningCountryAssumed ||
+		!strings.Contains(sheet.Warnings[0].Hint, "GB") || strings.Contains(sheet.Warnings[0].Hint, "7400") {
+		t.Errorf("warnings = %+v", sheet.Warnings)
 	}
 }
 
