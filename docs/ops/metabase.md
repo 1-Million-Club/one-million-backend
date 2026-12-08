@@ -45,3 +45,11 @@ Admin settings → People → Groups: create **Named data** with Desmond only. A
 - "1MC named": only the **Named data** group can view. All Users: no access.
 
 The database enforces the split anyway: `onemc_metabase` can't read `reporting_named`.
+
+## 5. Lock-down settings (done 2026-12-08)
+
+- Served at `https://mb.jessemurah.com`. Cloudflare DNS record is DNS only (grey cloud); Dokploy issues the Let's Encrypt certificate and renews it. To proxy through Cloudflare later, set SSL/TLS to **Full (strict)** first.
+- Permissions: All Users have query builder only; only Administrators write SQL. "1MC named" is visible to the **Named data** group (Desmond) only.
+- Public sharing: off. Embedding: off.
+- People are invited by link (no SMTP yet). Send each link privately.
+
