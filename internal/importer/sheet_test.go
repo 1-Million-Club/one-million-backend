@@ -200,3 +200,32 @@ func TestMaskPhone(t *testing.T) {
 		t.Errorf("short MaskPhone = %q", got)
 	}
 }
+
+func TestReadSheet_TierVersion(t *testing.T) {
+	f, err := os.Open("testdata/sheet_tier.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	sheet, err := importer.ReadSheet(f)
+	if err != nil {
+		t.Fatalf("ReadSheet: %v", err)
+	}
+	if sheet.ColumnC != importer.ColumnCTier {
+		t.Errorf("ColumnC = %q, want tier", sheet.ColumnC)
+	}
+	if len(sheet.Rows) != 2 || len(sheet.Refused) != 0 {
+		t.Fatalf("rows %d refused %d, want 2 and 0", len(sheet.Rows), len(sheet.Refused))
+	}
+	if r := sheet.Rows[0]; r.Tier != "GHS 1,000 – 2,499" || r.Email != "" {
+		t.Errorf("row = tier %q email %q", r.Tier, r.Email)
+	}
+}
+
+func TestReadSheet_UnknownThirdColumn(t *testing.T) {
+	header := "NAME,PHONE NUMBER,NOTES,GROUP,NAME,JANUARY,FEBRUARY,MARCH,APRIL,MAY,JUNE,JULY,AUGUST,SEPTEMBER,OCTOBER,NOVEMBER,DECEMBER\n"
+	_, err := importer.ReadSheet(strings.NewReader(header))
+	if !errors.Is(err, importer.ErrBadHeader) {
+		t.Fatalf("err = %v, want ErrBadHeader", err)
+	}
+}

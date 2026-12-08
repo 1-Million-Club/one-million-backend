@@ -102,12 +102,12 @@ func ImportMembers(ctx context.Context, pool *pgxpool.Pool, sheet *Sheet, opts M
 
 func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res *MemberResult) error {
 	var (
-		id                 string
-		name, email, group *string
+		id                       string
+		name, email, tier, group *string
 	)
 	err := tx.QueryRow(ctx,
-		`SELECT id, name, email, group_label FROM member WHERE phone = $1 FOR UPDATE`, row.Phone,
-	).Scan(&id, &name, &email, &group)
+		`SELECT id, name, email, tier_label, group_label FROM member WHERE phone = $1 FOR UPDATE`, row.Phone,
+	).Scan(&id, &name, &email, &tier, &group)
 
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -116,9 +116,9 @@ func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res 
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO member (name, phone, email, username, intake_year, group_label, created_by_import_run_id)
-			 VALUES ($1, $2, nullif($3, ''), $4, $5, nullif($6, ''), $7)`,
-			row.Name, row.Phone, row.Email, username, intakeYear, row.Group, res.RunID,
+			`INSERT INTO member (name, phone, email, tier_label, username, intake_year, group_label, created_by_import_run_id)
+			 VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, $6, nullif($7, ''), $8)`,
+			row.Name, row.Phone, row.Email, row.Tier, username, intakeYear, row.Group, res.RunID,
 		); err != nil {
 			return fmt.Errorf("creating member: %w", err)
 		}
@@ -129,17 +129,20 @@ func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res 
 	}
 
 	nameChanged := deref(name) != row.Name
-	// A blank email in the sheet never wipes one we already have.
+	// A blank email or tier never wipes one we already have, so the two
+	// versions of the sheet can be imported one after the other.
 	emailChanged := row.Email != "" && deref(email) != row.Email
+	tierChanged := row.Tier != "" && deref(tier) != row.Tier
 	groupChanged := deref(group) != row.Group
-	if !nameChanged && !emailChanged && !groupChanged {
+	if !nameChanged && !emailChanged && !tierChanged && !groupChanged {
 		res.Unchanged++
 		return nil
 	}
 	if _, err := tx.Exec(ctx,
-		`UPDATE member SET name = $2, email = coalesce(nullif($3, ''), email), group_label = nullif($4, '')
+		`UPDATE member SET name = $2, email = coalesce(nullif($3, ''), email),
+		        tier_label = coalesce(nullif($4, ''), tier_label), group_label = nullif($5, '')
 		 WHERE id = $1`,
-		id, row.Name, row.Email, row.Group,
+		id, row.Name, row.Email, row.Tier, row.Group,
 	); err != nil {
 		return fmt.Errorf("updating member: %w", err)
 	}

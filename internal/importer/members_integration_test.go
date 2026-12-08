@@ -2,6 +2,7 @@ package importer_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -111,4 +112,40 @@ func TestImportMembers(t *testing.T) {
 			t.Errorf("%d stored problems leak raw values", n)
 		}
 	})
+}
+
+func TestImportMembers_BothSheetVersionsComplementEachOther(t *testing.T) {
+	pool := testdb.New(t)
+	opts := importer.MemberOptions{FileSHA256: []byte{1}, IntakeYear: 2026}
+
+	emailSheet := readFixture(t)
+	if _, err := importer.ImportMembers(testCtx(t), pool, emailSheet, opts); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.Open("testdata/sheet_tier.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tierSheet, err := importer.ReadSheet(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := importer.ImportMembers(testCtx(t), pool, tierSheet, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Created != 1 || res.Updated != 1 {
+		t.Errorf("tier run created %d updated %d, want 1 and 1", res.Created, res.Updated)
+	}
+
+	var email, tier string
+	if err := pool.QueryRow(testCtx(t),
+		`SELECT email, tier_label FROM member WHERE phone = '+233240000001'`).Scan(&email, &tier); err != nil {
+		t.Fatal(err)
+	}
+	if email != "one@example.com" || tier != "GHS 1,000 – 2,499" {
+		t.Errorf("member one has email %q tier %q; want both kept", email, tier)
+	}
 }

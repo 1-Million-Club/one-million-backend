@@ -1,0 +1,4 @@
+NAME,PHONE NUMBER,TARGET MONTHLY RANGE,GROUP,NAME,JANUARY ,FEBRUARY,MARCH,APRIL,MAY,JUNE,JULY,AUGUST,SEPTEMBER,OCTOBER,NOVEMBER,DECEMBER,Column 1,Column 2,Column 3,Column 4,Column 5,Column 6,Column 7
+Test Member One,0240000001,"GHS 1,000 – 2,499",AUREUS,Test Member One,"1,500.00",1500,,,,,,,,,,,,,,,,,
+Test Member Ten,0240000010,Below GHS 500,KLEROS,Test Member Ten,200,,,,,,,,,,,,,,,,,,
+Total,,,,,"1,700.00",1500,0,0,0,0,0,0,0,0,0,0,,,,,,,

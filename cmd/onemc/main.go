@@ -99,6 +99,7 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(out, "\nColumn 3 of this sheet: %s\n", sheet.ColumnC)
 	printMemberResult(out, res)
 	return nil
 }

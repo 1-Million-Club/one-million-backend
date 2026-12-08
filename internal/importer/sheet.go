@@ -18,8 +18,10 @@ import (
 )
 
 // Expected header, left to right. Column E repeats the name for scanning.
+// Column C differs between versions of the sheet: EMAIL in one, the monthly
+// tier in the other (see ColumnC).
 var expectedHeader = []string{
-	"NAME", "PHONE NUMBER", "EMAIL", "GROUP", "NAME",
+	"NAME", "PHONE NUMBER", "", "GROUP", "NAME",
 	"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
 	"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
 }
@@ -27,7 +29,7 @@ var expectedHeader = []string{
 const (
 	colName  = 0
 	colPhone = 1
-	colEmail = 2
+	colThird = 2
 	colGroup = 3
 	colMonth = 5 // January; December is colMonth + 11
 )
@@ -46,12 +48,22 @@ const (
 	monthsInYear         = 12
 )
 
+// ColumnC says what the sheet's third column holds.
+type ColumnC string
+
+// The two known versions of the sheet.
+const (
+	ColumnCEmail ColumnC = "EMAIL"
+	ColumnCTier  ColumnC = "TARGET MONTHLY RANGE"
+)
+
 // Row is one member line of the sheet, cleaned and checked.
 type Row struct {
 	Line   int // line number in the file; the header is line 1
 	Name   string
 	Phone  string // E.164
-	Email  string // lowercase; empty if missing or invalid
+	Email  string // lowercase; empty if missing, invalid, or not in this version
+	Tier   string // monthly tier label; empty if not in this version
 	Group  string
 	Months [monthsInYear]*int64 // amount in pesewas per month; nil when blank or zero
 }
@@ -66,6 +78,7 @@ type Problem struct {
 
 // Sheet is the result of reading a file.
 type Sheet struct {
+	ColumnC  ColumnC   // which version of the sheet this is
 	Rows     []Row     // rows that can be imported
 	Refused  []Problem // rows that can't, one problem each (the first found)
 	Warnings []Problem // imported, but worth a look
@@ -85,11 +98,12 @@ func ReadSheet(r io.Reader) (*Sheet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading header: %w", err)
 	}
-	if err := checkHeader(header); err != nil {
+	third, err := checkHeader(header)
+	if err != nil {
 		return nil, err
 	}
 
-	sheet := &Sheet{}
+	sheet := &Sheet{ColumnC: third}
 	seenPhone := map[string]int{}
 	emailLines := map[string][]int{}
 
@@ -106,7 +120,7 @@ func ReadSheet(r io.Reader) (*Sheet, error) {
 		}
 		sheet.Read++
 
-		row, problem, warning := parseRow(line, rec)
+		row, problem, warning := parseRow(line, rec, third)
 		if warning != nil {
 			sheet.Warnings = append(sheet.Warnings, *warning)
 		}
@@ -143,20 +157,30 @@ func ReadSheet(r io.Reader) (*Sheet, error) {
 	return sheet, nil
 }
 
-func checkHeader(header []string) error {
+func checkHeader(header []string) (ColumnC, error) {
 	if len(header) < len(expectedHeader) {
-		return fmt.Errorf("%w: found %d columns, want %d", ErrBadHeader, len(header), len(expectedHeader))
+		return "", fmt.Errorf("%w: found %d columns, want %d", ErrBadHeader, len(header), len(expectedHeader))
+	}
+	clean := func(i int) string {
+		return strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(header[i], "\xef\xbb\xbf")))
 	}
 	for i, want := range expectedHeader {
-		got := strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(header[i], "\xef\xbb\xbf")))
-		if got != want {
-			return fmt.Errorf("%w: column %d is %q, want %q", ErrBadHeader, i+1, got, want)
+		if want == "" {
+			continue
+		}
+		if got := clean(i); got != want {
+			return "", fmt.Errorf("%w: column %d is %q, want %q", ErrBadHeader, i+1, got, want)
 		}
 	}
-	return nil
+	switch third := ColumnC(clean(colThird)); third {
+	case ColumnCEmail, ColumnCTier:
+		return third, nil
+	default:
+		return "", fmt.Errorf("%w: column 3 is %q, want %q or %q", ErrBadHeader, third, ColumnCEmail, ColumnCTier)
+	}
 }
 
-func parseRow(line int, rec []string) (Row, *Problem, *Problem) {
+func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, *Problem) {
 	cell := func(i int) string {
 		if i < len(rec) {
 			return strings.TrimSpace(rec[i])
@@ -191,7 +215,12 @@ func parseRow(line int, rec []string) (Row, *Problem, *Problem) {
 	}
 
 	var warning *Problem
-	if raw := cell(colEmail); raw != "" {
+	raw := cell(colThird)
+	switch {
+	case raw == "":
+	case third == ColumnCTier:
+		row.Tier = collapseSpaces(raw)
+	default:
 		if email, ok := normalizeEmail(raw); ok {
 			row.Email = email
 		} else {
