@@ -17,6 +17,9 @@ type MemberOptions struct {
 	DryRun     bool
 	FileSHA256 []byte
 	IntakeYear int // the year these members first joined, 2026 for the first sheet
+	// IntakeLabel names the group within the year, for example "Cohort 2".
+	// Optional. A blank label never wipes a stored one.
+	IntakeLabel string
 }
 
 // MemberResult summarises a member import. It holds counts and problems only.
@@ -67,7 +70,7 @@ func ImportMembers(ctx context.Context, pool *pgxpool.Pool, sheet *Sheet, opts M
 		return nil, fmt.Errorf("starting savepoint: %w", err)
 	}
 	for i := range sheet.Rows {
-		if err := upsertMember(ctx, data, &sheet.Rows[i], opts.IntakeYear, res); err != nil {
+		if err := upsertMember(ctx, data, &sheet.Rows[i], opts, res); err != nil {
 			return nil, fmt.Errorf("line %d: %w", sheet.Rows[i].Line, err)
 		}
 	}
@@ -100,14 +103,15 @@ func ImportMembers(ctx context.Context, pool *pgxpool.Pool, sheet *Sheet, opts M
 	return res, nil
 }
 
-func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res *MemberResult) error {
+func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, opts MemberOptions, res *MemberResult) error {
 	var (
-		id                       string
-		name, email, tier, group *string
+		id                              string
+		name, email, tier, group, label *string
 	)
 	err := tx.QueryRow(ctx,
-		`SELECT id, name, email, tier_label, group_label FROM member WHERE phone = $1 FOR UPDATE`, row.Phone,
-	).Scan(&id, &name, &email, &tier, &group)
+		`SELECT id, name, email, tier_label, group_label, intake_label FROM member WHERE phone = $1 FOR UPDATE`,
+		row.Phone,
+	).Scan(&id, &name, &email, &tier, &group, &label)
 
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -116,9 +120,10 @@ func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res 
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO member (name, phone, email, tier_label, username, intake_year, group_label, created_by_import_run_id)
-			 VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, $6, nullif($7, ''), $8)`,
-			row.Name, row.Phone, row.Email, row.Tier, username, intakeYear, row.Group, res.RunID,
+			`INSERT INTO member (name, phone, email, tier_label, username, intake_year, intake_label,
+			                     group_label, created_by_import_run_id)
+			 VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, $6, nullif($7, ''), nullif($8, ''), $9)`,
+			row.Name, row.Phone, row.Email, row.Tier, username, opts.IntakeYear, opts.IntakeLabel, row.Group, res.RunID,
 		); err != nil {
 			return fmt.Errorf("creating member: %w", err)
 		}
@@ -134,15 +139,17 @@ func upsertMember(ctx context.Context, tx pgx.Tx, row *Row, intakeYear int, res 
 	emailChanged := row.Email != "" && deref(email) != row.Email
 	tierChanged := row.Tier != "" && deref(tier) != row.Tier
 	groupChanged := deref(group) != row.Group
-	if !nameChanged && !emailChanged && !tierChanged && !groupChanged {
+	labelChanged := opts.IntakeLabel != "" && deref(label) != opts.IntakeLabel
+	if !nameChanged && !emailChanged && !tierChanged && !groupChanged && !labelChanged {
 		res.Unchanged++
 		return nil
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE member SET name = $2, email = coalesce(nullif($3, ''), email),
-		        tier_label = coalesce(nullif($4, ''), tier_label), group_label = nullif($5, '')
+		        tier_label = coalesce(nullif($4, ''), tier_label), group_label = nullif($5, ''),
+		        intake_label = coalesce(nullif($6, ''), intake_label)
 		 WHERE id = $1`,
-		id, row.Name, row.Email, row.Tier, row.Group,
+		id, row.Name, row.Email, row.Tier, row.Group, opts.IntakeLabel,
 	); err != nil {
 		return fmt.Errorf("updating member: %w", err)
 	}

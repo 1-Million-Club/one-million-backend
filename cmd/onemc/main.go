@@ -1,7 +1,7 @@
 // Command onemc runs operational tasks.
 //
 //	onemc migrate up|down|status|version
-//	onemc import members [--dry-run] [--intake-year 2026] <sheet.csv>
+//	onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
 //	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
 package main
 
@@ -26,7 +26,7 @@ import (
 
 const usage = `usage:
   onemc migrate up|down|status|version
-  onemc import members [--dry-run] [--intake-year 2026] <sheet.csv>
+  onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
   onemc import backfill [--dry-run] [--year 2026] <sheet.csv>`
 
 func main() {
@@ -74,6 +74,7 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 	fs := flag.NewFlagSet("import members", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing members")
 	intakeYear := fs.Int("intake-year", 2026, "the year these members first joined")
+	intakeLabel := fs.String("intake-label", "", `the group within the year, for example "Cohort 2"`)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -92,7 +93,7 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 	defer pool.Close()
 
 	res, err := importer.ImportMembers(ctx, pool, sheet, importer.MemberOptions{
-		DryRun: *dryRun, FileSHA256: sum[:], IntakeYear: *intakeYear,
+		DryRun: *dryRun, FileSHA256: sum[:], IntakeYear: *intakeYear, IntakeLabel: *intakeLabel,
 	})
 	if err != nil {
 		return err

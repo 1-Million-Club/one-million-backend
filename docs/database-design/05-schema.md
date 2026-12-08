@@ -53,6 +53,7 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 | `email` | `text` | lowercase, format `CHECK`, **not** unique (DB-26) | P |
 | `show_real_name` | `boolean` | not null, default false | |
 | `intake_year` | `smallint` | not null | |
+| `intake_label` | `text` | "Cohort 1" / "Cohort 2", reporting only (DB-27) | |
 | `target_year` | `smallint` | null until first set | |
 | `tier_label` | `text` | from the sheet, Metabase only | |
 | `group_label` | `text` | from the sheet, Metabase only | |

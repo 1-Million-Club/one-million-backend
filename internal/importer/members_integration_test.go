@@ -149,3 +149,30 @@ func TestImportMembers_BothSheetVersionsComplementEachOther(t *testing.T) {
 		t.Errorf("member one has email %q tier %q; want both kept", email, tier)
 	}
 }
+
+func TestImportMembers_IntakeLabel(t *testing.T) {
+	pool := testdb.New(t)
+	sheet := readFixture(t)
+	base := importer.MemberOptions{FileSHA256: []byte{1}, IntakeYear: 2026}
+	if _, err := importer.ImportMembers(testCtx(t), pool, sheet, base); err != nil {
+		t.Fatal(err)
+	}
+
+	labelled := base
+	labelled.IntakeLabel = "Cohort 1"
+	res, err := importer.ImportMembers(testCtx(t), pool, sheet, labelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Updated != 4 {
+		t.Errorf("updated = %d, want 4 (label added to existing members)", res.Updated)
+	}
+
+	// A later run without a label keeps it.
+	if _, err := importer.ImportMembers(testCtx(t), pool, sheet, base); err != nil {
+		t.Fatal(err)
+	}
+	if n := intQuery(t, pool, `SELECT count(*) FROM member WHERE intake_label = 'Cohort 1'`); n != 4 {
+		t.Errorf("labelled members = %d, want 4", n)
+	}
+}

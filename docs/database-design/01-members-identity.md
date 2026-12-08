@@ -191,3 +191,10 @@ Member sessions (DB-10) stay at a fixed 5 days. App tokens sit in the phone's Ke
 - Personal (DB-5): erasure clears it, and no reporting view includes it.
 - Nothing in V1 sends email. It's kept for later uses such as receipts or account recovery.
 - The sheet has no monthly tier column, so `tier_label` stays empty for now.
+
+## DB-27. Intake label
+
+- Both 2026 groups joined in 2026: **Cohort 1** in January, **Cohort 2** in February (Desmond, 8 Dec 2026).
+- `member.intake_label text`, optional: "Cohort 1" or "Cohort 2". Set by `onemc import members --intake-label`.
+- A label for reporting only. No rule depends on it; the leaderboard still ranks everyone active in the year together (DB-6).
+- A blank label on a later import never wipes a stored one.
