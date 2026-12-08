@@ -2,6 +2,7 @@
 //
 //	onemc migrate up|down|status|version
 //	onemc import members [--dry-run] [--intake-year 2026] <sheet.csv>
+//	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
 package main
 
 import (
@@ -25,7 +26,8 @@ import (
 
 const usage = `usage:
   onemc migrate up|down|status|version
-  onemc import members [--dry-run] [--intake-year 2026] <sheet.csv>`
+  onemc import members [--dry-run] [--intake-year 2026] <sheet.csv>
+  onemc import backfill [--dry-run] [--year 2026] <sheet.csv>`
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
@@ -56,10 +58,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		slog.Info("migrate finished", "command", args[1])
 		return nil
 	case "import":
-		if args[1] != "members" {
-			return errors.New(usage)
+		switch args[1] {
+		case "members":
+			return importMembers(ctx, cfg, args[2:], out)
+		case "backfill":
+			return importBackfill(ctx, cfg, args[2:], out)
 		}
-		return importMembers(ctx, cfg, args[2:], out)
+		return errors.New(usage)
 	default:
 		return errors.New(usage)
 	}
@@ -76,17 +81,10 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 		return errors.New(usage)
 	}
 
-	data, err := os.ReadFile(fs.Arg(0))
-	if err != nil {
-		return fmt.Errorf("reading sheet: %w", err)
-	}
-	sum := sha256.Sum256(data)
-
-	sheet, err := importer.ReadSheet(bytes.NewReader(data))
+	sheet, sum, err := loadSheet(fs.Arg(0))
 	if err != nil {
 		return err
 	}
-
 	pool, err := database.Connect(ctx, cfg.DB)
 	if err != nil {
 		return err
@@ -104,6 +102,74 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 	return nil
 }
 
+func importBackfill(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("import backfill", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing investments")
+	year := fs.Int("year", 2026, "the year the sheet's January to December columns belong to")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New(usage)
+	}
+	sheet, sum, err := loadSheet(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	res, err := importer.ImportBackfill(ctx, pool, sheet, importer.BackfillOptions{
+		DryRun: *dryRun, FileSHA256: sum[:], Year: *year,
+	})
+	if err != nil {
+		return err
+	}
+
+	mode := "REAL RUN"
+	created, updated, voided := "investments created", "amounts updated", "months voided"
+	if res.DryRun {
+		mode = "DRY RUN (nothing was changed)"
+		created, updated, voided = "would be created", "would be updated", "would be voided"
+	}
+	fmt.Fprintf(out, "\nBackfill for %d, %s, import run %d\n\n", *year, mode, res.RunID)
+	printCounts(out, []countLine{
+		{"rows read", res.Read}, {"members matched", res.Members}, {created, res.Created},
+		{updated, res.Updated}, {voided, res.Voided}, {"months unchanged", res.Unchanged},
+		{"refused rows", len(res.Refused)}, {"warnings", len(res.Warnings)},
+	})
+	printProblems(out, "Refused rows (not imported)", res.Refused)
+	printProblems(out, "Warnings (worth a look)", res.Warnings)
+	fmt.Fprintln(out)
+	return nil
+}
+
+func loadSheet(path string) (*importer.Sheet, [32]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("reading sheet: %w", err)
+	}
+	sheet, err := importer.ReadSheet(bytes.NewReader(data))
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	return sheet, sha256.Sum256(data), nil
+}
+
+type countLine struct {
+	label string
+	n     int
+}
+
+func printCounts(out io.Writer, lines []countLine) {
+	for _, l := range lines {
+		fmt.Fprintf(out, "  %-20s %d\n", l.label, l.n)
+	}
+}
+
 // printMemberResult shows counts and problems by line number. It never prints
 // a name, email or amount; phones appear only masked.
 func printMemberResult(out io.Writer, res *importer.MemberResult) {
@@ -116,15 +182,10 @@ func printMemberResult(out io.Writer, res *importer.MemberResult) {
 	if res.DryRun {
 		created, updated = "would be created", "would be updated"
 	}
-	for _, line := range []struct {
-		label string
-		n     int
-	}{
+	printCounts(out, []countLine{
 		{"rows read", res.Read}, {created, res.Created}, {updated, res.Updated},
 		{"unchanged", res.Unchanged}, {"refused", len(res.Refused)}, {"warnings", len(res.Warnings)},
-	} {
-		fmt.Fprintf(out, "  %-18s %d\n", line.label, line.n)
-	}
+	})
 
 	printProblems(out, "Refused rows (not imported)", res.Refused)
 	printProblems(out, "Warnings (imported, worth a look)", res.Warnings)
