@@ -151,7 +151,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 6; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}

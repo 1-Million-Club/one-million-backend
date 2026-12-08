@@ -38,3 +38,5 @@ What Metabase may see, and how the database enforces it.
 Reviewer names appear in both schemas: they're staff, and turnaround per reviewer is a normal report.
 
 Views are rebuilt in a migration whenever their tables change. Keep them thin: joins and renames, no business rules beyond the counted-status lists from DB-15.
+
+**Built so far (migration `00006`):** `members`, `investments` and `monthly_totals` in both schemas. `review_rounds`, `progress`, `otp_volume` and `file_views` are added with their tables. Role settings are scoped to the database (`ALTER ROLE … IN DATABASE`); login, password and connection limit are set by ops ([../ops/metabase.md](../ops/metabase.md)).
