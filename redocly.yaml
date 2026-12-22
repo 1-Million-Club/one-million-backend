@@ -1,0 +1,7 @@
+# Lint settings for api/*.yaml (make api-lint).
+extends:
+  - recommended
+rules:
+  info-license: off           # private API
+  tag-description: off        # tags only group operations
+  no-server-example.com: off  # the localhost server is intentional

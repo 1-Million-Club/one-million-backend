@@ -1,0 +1,1024 @@
+openapi: 3.0.3
+info:
+  title: 1MC app API
+  version: 0.1.0
+  description: |
+    The API the 1MC mobile app uses. Only Jesse edits this file; the Go server
+    interface and the Dart client are generated from it.
+
+    Conventions:
+    - Money is `{ amountMinor, currency }` in whole pesewas. Never a float.
+    - Percentages are integers in basis points: 3512 means 35.12%.
+    - Months are `YYYY-MM`, dates are `YYYY-MM-DD`, times are RFC 3339 in UTC.
+      Anything decided by date or month uses Africa/Accra.
+    - JSON is camelCase. Every error has the same body (`ApiError`).
+    - Lists use cursor paging: pass `nextCursor` back as `cursor`.
+    - Creates accept an `Idempotency-Key` header (a UUID). A retry with the same
+      key returns the first response.
+    - Authenticated responses are `Cache-Control: no-store`.
+servers:
+  - url: https://api.1mc.app/api/v1
+    description: Production (host to be confirmed)
+  - url: http://localhost:8080/api/v1
+    description: Local
+security:
+  - memberToken: []
+tags:
+  - name: auth
+  - name: claim
+  - name: me
+  - name: contributions
+  - name: evidence
+  - name: leaderboard
+
+paths:
+  /auth/otp-requests:
+    post:
+      tags: [auth]
+      operationId: requestOtp
+      summary: Send a sign-in code
+      description: |
+        Sends a 6-digit code by SMS to Ghana numbers and by WhatsApp to other
+        numbers. A number that isn't on the member list gets
+        `member_not_found` and no message is sent.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpRequestInput' }
+      responses:
+        '202':
+          description: Code sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpRequestResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/otp-verifications:
+    post:
+      tags: [auth]
+      operationId: verifyOtp
+      summary: Check a sign-in code
+      description: |
+        A claimed member gets a session. A member signing in for the first time
+        gets a short claim token instead, and must confirm their membership
+        before they get a session.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerificationInput' }
+      responses:
+        '200':
+          description: Code accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpVerificationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/token-refreshes:
+    post:
+      tags: [auth]
+      operationId: refreshTokens
+      summary: Swap a refresh token for a new pair
+      description: |
+        Refresh tokens rotate. Using an old one again ends the whole session.
+        Sessions last a fixed 5 days, after which the member signs in again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshInput' }
+      responses:
+        '200':
+          description: New tokens
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logouts:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End this session
+      responses:
+        '204': { description: Signed out }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /claim:
+    get:
+      tags: [claim]
+      operationId: getClaim
+      summary: The membership waiting to be claimed
+      description: Shown on the "Confirm membership" screen.
+      security:
+        - claimToken: []
+      responses:
+        '200':
+          description: The membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Claim' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /claim/confirmations:
+    post:
+      tags: [claim]
+      operationId: confirmClaim
+      summary: Confirm membership
+      description: Claims the account and starts a normal session.
+      security:
+        - claimToken: []
+      responses:
+        '200':
+          description: Claimed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /claim/disputes:
+    post:
+      tags: [claim]
+      operationId: disputeClaim
+      summary: '"This isn''t my account"'
+      description: |
+        Ends the claim, leaves the account unclaimed, and flags it for the team.
+      security:
+        - claimToken: []
+      responses:
+        '204': { description: Flagged }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: The signed-in member
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [me]
+      operationId: updateMe
+      summary: Change username or name display
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MeUpdate' }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /me/avatar-shuffles:
+    post:
+      tags: [me]
+      operationId: shuffleAvatar
+      summary: Pick a new random avatar
+      responses:
+        '200':
+          description: New seed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvatarShuffleResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/target:
+    get:
+      tags: [me]
+      operationId: getTarget
+      summary: The member's target
+      responses:
+        '200':
+          description: Target
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Target' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      tags: [me]
+      operationId: setTarget
+      summary: Set or change the target month
+      description: |
+        The amount is always GHS 1,000,000. The member sets the month while
+        claiming and can change it once per calendar year. A change applies
+        to pace from the next 1 January.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TargetInput' }
+      responses:
+        '200':
+          description: Target saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Target' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /me/dashboard:
+    get:
+      tags: [me]
+      operationId: getDashboard
+      summary: Everything Home shows
+      responses:
+        '200':
+          description: Dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /evidence/upload-urls:
+    post:
+      tags: [evidence]
+      operationId: createUploadUrl
+      summary: Get a link to upload one proof file
+      description: |
+        Returns a presigned PUT link valid for 5 minutes. Images and PDFs only,
+        up to 10 MB. The app compresses images first. A file this member has
+        uploaded before is refused with `duplicate_file`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UploadUrlInput' }
+      responses:
+        '201':
+          description: Upload link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadUrl' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /evidence/{evidenceId}/view-url:
+    parameters:
+      - $ref: '#/components/parameters/EvidenceId'
+    get:
+      tags: [evidence]
+      operationId: getEvidenceViewUrl
+      summary: A 5-minute link to view one of your files
+      responses:
+        '200':
+          description: View link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ViewUrl' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contributions:
+    get:
+      tags: [contributions]
+      operationId: listContributions
+      summary: Your history
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, description: 'Earliest contribution date, inclusive' }
+        - { name: to, in: query, schema: { type: string, format: date }, description: 'Latest contribution date, inclusive' }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/ContributionType' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ContributionStatus' } }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [date_desc, date_asc, amount_desc, amount_asc]
+            default: date_desc
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContributionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [contributions]
+      operationId: createContribution
+      summary: Record a contribution
+      description: |
+        With `evidenceIds` it goes to review as `pending`. Without, it's
+        `recorded`: it counts toward the member's own total and streak but
+        never reaches the leaderboard.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContributionInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /contributions/{contributionId}:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    get:
+      tags: [contributions]
+      operationId: getContribution
+      summary: One contribution
+      responses:
+        '200':
+          description: The contribution
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [contributions]
+      operationId: updateContribution
+      summary: Edit a recorded contribution
+      description: Only `recorded` entries can be edited. Others return `invalid_state`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContributionUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /contributions/{contributionId}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [contributions]
+      operationId: attachEvidence
+      summary: Attach proof to a recorded contribution
+      description: Sends it to review. The status becomes `pending`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvidenceAttachment' }
+      responses:
+        '200':
+          description: Sent to review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /contributions/{contributionId}/resubmissions:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [contributions]
+      operationId: resubmitContribution
+      summary: Fix a rejected contribution and send it back
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Resubmission' }
+      responses:
+        '200':
+          description: Back in review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /contributions/{contributionId}/withdrawals:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [contributions]
+      operationId: withdrawContribution
+      summary: Take a contribution out of every count
+      description: Works on recorded, pending and approved entries.
+      responses:
+        '200':
+          description: Withdrawn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contribution' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /institutions:
+    get:
+      tags: [contributions]
+      operationId: listInstitutions
+      summary: Suggestions for the institution field
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 60 } }
+      responses:
+        '200':
+          description: Suggestions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /leaderboard:
+    get:
+      tags: [leaderboard]
+      operationId: getLeaderboard
+      summary: Your cohort's board for one month
+      description: |
+        Ranked by pace: approved contributions in the month ÷ the member's
+        monthly share. The current month is `live`; earlier months are
+        `locked` from the 5th of the following month. Never shows amounts.
+      parameters:
+        - name: month
+          in: query
+          description: Defaults to the current month in Accra
+          schema: { $ref: '#/components/schemas/Month' }
+      responses:
+        '200':
+          description: The board
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Leaderboard' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+components:
+  securitySchemes:
+    memberToken:
+      type: http
+      scheme: bearer
+      description: Access token from a session. Valid for 15 minutes.
+    claimToken:
+      type: http
+      scheme: bearer
+      description: Claim token from `verifyOtp`. Valid for 15 minutes, claim routes only.
+
+  parameters:
+    ContributionId:
+      name: contributionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EvidenceId:
+      name: evidenceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: The request is malformed or a field is invalid (`validation_failed`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Unauthorized:
+      description: Missing, expired or revoked token (`unauthorized`, `session_expired`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotFound:
+      description: Not found, or not yours (`not_found`, `member_not_found`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Conflict:
+      description: |
+        Clashes with the current state (`invalid_state`, `duplicate_file`,
+        `username_taken`, `target_change_used`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Unprocessable:
+      description: |
+        Understood but refused (`code_invalid`, `code_expired`,
+        `too_many_attempts`, `evidence_not_uploaded`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    TooManyRequests:
+      description: Rate limited (`rate_limited`). See `Retry-After`.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Seconds to wait
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code:
+          type: string
+          description: |
+            Stable and machine-readable; the app picks its copy from this.
+            New codes may be added, so treat unknown ones as a generic error.
+          example: validation_failed
+        message:
+          type: string
+          description: For developers. Don't show it to members.
+        traceId:
+          type: string
+        details:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+
+    FieldError:
+      type: object
+      required: [field, code]
+      properties:
+        field: { type: string, example: amount.amountMinor }
+        code: { type: string, example: must_be_positive }
+
+    Money:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          format: int64
+          description: Whole pesewas. GHS 150.00 is 15000.
+          example: 15000
+        currency:
+          type: string
+          enum: [GHS]
+
+    Month:
+      type: string
+      pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+      example: '2031-06'
+
+    ContributionType:
+      type: string
+      enum: [savings, investment, unspecified]
+      description: '`unspecified` only appears on 2026 entries from the cohort sheet.'
+
+    ContributionInputType:
+      type: string
+      enum: [savings, investment]
+
+    ContributionStatus:
+      type: string
+      enum: [recorded, pending, approved, rejected, withdrawn, voided]
+      description: |
+        `recorded`: no proof, counts for you only. `pending`: in review.
+        `approved`: verified, counts on the leaderboard. `rejected`: needs a
+        fix. `withdrawn` and `voided`: count nowhere.
+
+    OtpRequestInput:
+      type: object
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          description: E.164, from the country picker and the number typed
+          example: '+233241234567'
+
+    OtpRequestResult:
+      type: object
+      required: [channel, expiresInSeconds, resendAfterSeconds]
+      properties:
+        channel:
+          type: string
+          enum: [sms, whatsapp]
+        expiresInSeconds: { type: integer, example: 300 }
+        resendAfterSeconds: { type: integer, example: 60 }
+
+    OtpVerificationInput:
+      type: object
+      required: [phone, code]
+      properties:
+        phone: { type: string, example: '+233241234567' }
+        code: { type: string, pattern: '^[0-9]{6}$', example: '482913' }
+
+    OtpVerificationResult:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [signed_in, claim_required]
+        session:
+          $ref: '#/components/schemas/Session'
+        claimToken:
+          type: string
+          description: Set when `outcome` is `claim_required`
+        claimExpiresInSeconds:
+          type: integer
+          example: 900
+
+    RefreshInput:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+
+    Session:
+      type: object
+      required: [accessToken, accessExpiresAt, refreshToken, sessionExpiresAt]
+      properties:
+        accessToken: { type: string }
+        accessExpiresAt: { type: string, format: date-time }
+        refreshToken: { type: string }
+        sessionExpiresAt:
+          type: string
+          format: date-time
+          description: Fixed 5 days from sign-in. After this the member signs in again.
+
+    Claim:
+      type: object
+      required: [name, cohortYear]
+      properties:
+        name: { type: string, example: Josiah Kwarteng }
+        cohortYear: { type: integer, example: 2026 }
+        intakeLabel: { type: string, example: Cohort 1 }
+
+    Me:
+      type: object
+      required: [id, memberCode, username, displayName, showRealName, avatarSeed, cohortYear]
+      properties:
+        id: { type: string, format: uuid }
+        memberCode: { type: string, example: 1MC-00042 }
+        username: { type: string, example: Steady Kente }
+        displayName:
+          type: string
+          description: The username, or "Josiah K." when `showRealName` is on
+        showRealName: { type: boolean }
+        avatarSeed:
+          type: string
+          description: Seed for Navii's Flutter package
+        cohortYear: { type: integer, example: 2027 }
+        intakeLabel: { type: string }
+        targetMonth:
+          allOf: [{ $ref: '#/components/schemas/Month' }]
+          description: Missing until the member sets it
+        isActive:
+          type: boolean
+          description: False for lapsed members, who keep tracking but leave the leaderboard
+
+    MeUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 -]{1,22}[A-Za-z0-9]$'
+        showRealName: { type: boolean }
+
+    AvatarShuffleResult:
+      type: object
+      required: [avatarSeed]
+      properties:
+        avatarSeed: { type: string }
+
+    TargetInput:
+      type: object
+      required: [targetMonth]
+      properties:
+        targetMonth: { $ref: '#/components/schemas/Month' }
+
+    Target:
+      type: object
+      required: [targetAmount]
+      properties:
+        targetAmount:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Always GHS 1,000,000
+        targetMonth: { $ref: '#/components/schemas/Month' }
+        canChangeFrom:
+          type: string
+          format: date
+          description: When the member may next change the month. Missing if they can change it now
+
+    Dashboard:
+      type: object
+      required: [totalCounted, percentAchievedBp, savingsTotal, investmentTotal, unspecifiedTotal, streakMonths, thisMonth, lastSixMonths, needsAttention]
+      properties:
+        totalCounted:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Everything recorded, pending or approved, over the whole membership
+        percentAchievedBp:
+          type: integer
+          description: totalCounted ÷ GHS 1,000,000, in basis points
+          example: 3500
+        savingsTotal: { $ref: '#/components/schemas/Money' }
+        investmentTotal: { $ref: '#/components/schemas/Money' }
+        unspecifiedTotal:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: 2026 entries from the sheet, which weren't split
+        streakMonths:
+          type: integer
+          description: Months in a row with something counted. The current month only breaks it once it ends
+          example: 11
+        target: { $ref: '#/components/schemas/Target' }
+        thisMonth: { $ref: '#/components/schemas/MonthProgress' }
+        lastSixMonths:
+          type: array
+          items: { $ref: '#/components/schemas/MonthTotals' }
+        needsAttention:
+          type: array
+          description: Rejected entries waiting for a fix
+          items: { $ref: '#/components/schemas/Contribution' }
+
+    MonthProgress:
+      type: object
+      required: [month, counted, approved]
+      properties:
+        month: { $ref: '#/components/schemas/Month' }
+        counted: { $ref: '#/components/schemas/Money' }
+        approved: { $ref: '#/components/schemas/Money' }
+        monthlyShare:
+          allOf: [{ $ref: '#/components/schemas/Money' }]
+          description: Missing until a target month is set
+        pacePercentBp:
+          type: integer
+          description: counted ÷ monthlyShare, in basis points. The leaderboard uses approved only
+        ranked:
+          type: boolean
+          description: False if reached, past target, lapsed, or no target yet
+
+    MonthTotals:
+      type: object
+      required: [month, savings, investment, unspecified]
+      properties:
+        month: { $ref: '#/components/schemas/Month' }
+        savings: { $ref: '#/components/schemas/Money' }
+        investment: { $ref: '#/components/schemas/Money' }
+        unspecified: { $ref: '#/components/schemas/Money' }
+
+    UploadUrlInput:
+      type: object
+      required: [mimeType, sizeBytes, sha256]
+      properties:
+        mimeType:
+          type: string
+          enum: [image/jpeg, image/png, image/heic, application/pdf]
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 10485760
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Hex SHA-256 of the exact bytes that will be uploaded
+
+    UploadUrl:
+      type: object
+      required: [evidenceId, uploadUrl, method, headers, expiresAt]
+      properties:
+        evidenceId: { type: string, format: uuid }
+        uploadUrl: { type: string, format: uri }
+        method:
+          type: string
+          enum: [PUT]
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Send these headers with the upload
+        expiresAt: { type: string, format: date-time }
+
+    ViewUrl:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+
+    ContributionFields:
+      type: object
+      required: [type, amount, contributionDate]
+      properties:
+        type: { $ref: '#/components/schemas/ContributionInputType' }
+        amount: { $ref: '#/components/schemas/Money' }
+        contributionDate:
+          type: string
+          format: date
+          description: Not in the future, not before 2020
+        institution: { type: string, maxLength: 120 }
+        reference: { type: string, maxLength: 120 }
+        note: { type: string, maxLength: 500 }
+
+    ContributionInput:
+      allOf:
+        - $ref: '#/components/schemas/ContributionFields'
+        - type: object
+          properties:
+            evidenceIds:
+              type: array
+              maxItems: 5
+              items: { type: string, format: uuid }
+            deviceOcrText:
+              type: string
+              maxLength: 20000
+              description: Text the phone's OCR read from the proof
+
+    ContributionUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        type: { $ref: '#/components/schemas/ContributionInputType' }
+        amount: { $ref: '#/components/schemas/Money' }
+        contributionDate: { type: string, format: date }
+        institution: { type: string, maxLength: 120 }
+        reference: { type: string, maxLength: 120 }
+        note: { type: string, maxLength: 500 }
+
+    EvidenceAttachment:
+      type: object
+      required: [evidenceIds]
+      properties:
+        evidenceIds:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { type: string, format: uuid }
+        deviceOcrText: { type: string, maxLength: 20000 }
+
+    Resubmission:
+      allOf:
+        - $ref: '#/components/schemas/ContributionFields'
+        - type: object
+          properties:
+            evidenceIds:
+              type: array
+              maxItems: 5
+              description: New proof. Leave out to keep the current files
+              items: { type: string, format: uuid }
+            deviceOcrText: { type: string, maxLength: 20000 }
+
+    Contribution:
+      type: object
+      required: [id, type, amount, contributionDate, status, source, verified, createdAt, evidence]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/ContributionType' }
+        amount: { $ref: '#/components/schemas/Money' }
+        contributionDate: { type: string, format: date }
+        institution: { type: string }
+        reference: { type: string }
+        note: { type: string }
+        status: { $ref: '#/components/schemas/ContributionStatus' }
+        source:
+          type: string
+          enum: [app, backfill]
+        verified:
+          type: boolean
+          description: True when approved. Drives the "Verified" label
+        rejection: { $ref: '#/components/schemas/Rejection' }
+        reviewerCorrection:
+          $ref: '#/components/schemas/ReviewerCorrection'
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceSummary' }
+        leaderboardImpact:
+          $ref: '#/components/schemas/LeaderboardImpact'
+        createdAt: { type: string, format: date-time }
+        statusChangedAt: { type: string, format: date-time }
+
+    Rejection:
+      type: object
+      required: [reasonCode, reasonLabel, rejectedAt]
+      properties:
+        reasonCode:
+          type: string
+          enum: [unreadable, amount_mismatch, date_mismatch, duplicate, not_a_contribution]
+        reasonLabel: { type: string, example: "We couldn't read the image" }
+        note: { type: string }
+        rejectedAt: { type: string, format: date-time }
+
+    ReviewerCorrection:
+      type: object
+      required: [fields, reason]
+      description: A reviewer fixed an obvious typo before approving
+      properties:
+        fields:
+          type: array
+          items: { type: string, example: contributionDate }
+        reason: { type: string }
+
+    EvidenceSummary:
+      type: object
+      required: [id, mimeType, available]
+      properties:
+        id: { type: string, format: uuid }
+        mimeType: { type: string }
+        available:
+          type: boolean
+          description: False once the file is deleted (90 days after the decision)
+
+    LeaderboardImpact:
+      type: object
+      required: [month, rankBefore, rankAfter]
+      description: Only on approved entries. "Impact - you moved two steps up"
+      properties:
+        month: { $ref: '#/components/schemas/Month' }
+        rankBefore: { type: integer }
+        rankAfter: { type: integer }
+
+    ContributionPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Contribution' }
+        nextCursor:
+          type: string
+          description: Missing on the last page
+
+    Leaderboard:
+      type: object
+      required: [month, state, entries]
+      properties:
+        month: { $ref: '#/components/schemas/Month' }
+        state:
+          type: string
+          enum: [live, locked]
+        locksAt:
+          type: string
+          format: date-time
+          description: When a live month locks (the 5th of the next month, 00:00 Accra)
+        lockedAt: { type: string, format: date-time }
+        me:
+          allOf: [{ $ref: '#/components/schemas/LeaderboardEntry' }]
+          description: Missing if the member isn't ranked this month
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/LeaderboardEntry' }
+
+    LeaderboardEntry:
+      type: object
+      required: [rank, displayName, avatarSeed, pacePercentBp, movement, isMe]
+      properties:
+        rank: { type: integer, example: 4 }
+        previousRank:
+          type: integer
+          description: Last month's locked rank. Missing if they weren't ranked
+        movement:
+          type: string
+          enum: [up, down, same, new]
+        medal:
+          type: string
+          enum: [gold, silver, bronze]
+        displayName: { type: string, example: Josiah K. }
+        avatarSeed: { type: string }
+        pacePercentBp: { type: integer, example: 12000 }
+        isMe: { type: boolean }
