@@ -1,0 +1,90 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/1-Million-Club/one-million-backend/internal/config"
+)
+
+func setRequiredEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DB_HOST", "localhost")
+	t.Setenv("DB_PORT", "5491")
+	t.Setenv("DB_USER", "onemc_owner")
+	t.Setenv("DB_PASSWORD", "p@ss word")
+	t.Setenv("DB_NAME", "onemc")
+	// Clear optional variables a developer's shell may have loaded from .env.
+	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT"} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestLoad_RequiredOnly_UsesDefaults(t *testing.T) {
+	setRequiredEnv(t)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.DB.Port != 5491 {
+		t.Errorf("Port = %d, want 5491", cfg.DB.Port)
+	}
+	if cfg.DB.SSLMode != "require" {
+		t.Errorf("SSLMode = %q, want require", cfg.DB.SSLMode)
+	}
+	if cfg.DB.MaxConns != 10 || cfg.DB.MinConns != 2 {
+		t.Errorf("conns = %d/%d, want 10/2", cfg.DB.MaxConns, cfg.DB.MinConns)
+	}
+	if cfg.DB.AcquireTimeout != 5*time.Second {
+		t.Errorf("AcquireTimeout = %v, want 5s", cfg.DB.AcquireTimeout)
+	}
+}
+
+func TestLoad_MissingRequired_NamesEveryVariable(t *testing.T) {
+	for _, k := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"} {
+		t.Setenv(k, "")
+	}
+
+	_, err := config.Load()
+	if err == nil {
+		t.Fatal("expected an error for missing variables")
+	}
+	for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_PORT"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("error %q does not name %s", err, k)
+		}
+	}
+}
+
+func TestLoad_InvalidValues(t *testing.T) {
+	tests := []struct {
+		name, key, value string
+	}{
+		{"port not a number", "DB_PORT", "five"},
+		{"max conns not a number", "DB_MAX_CONNS", "many"},
+		{"acquire timeout not a duration", "DB_ACQUIRE_TIMEOUT", "5 seconds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv(tt.key, tt.value)
+
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), tt.key) {
+				t.Fatalf("expected error naming %s, got %v", tt.key, err)
+			}
+		})
+	}
+}
+
+func TestDBConfig_DSN_EscapesPassword(t *testing.T) {
+	c := config.DBConfig{
+		Host: "db", Port: 5432, User: "onemc_owner", Password: "p@ss word/#", Name: "onemc", SSLMode: "disable",
+	}
+	want := "postgres://onemc_owner:p%40ss%20word%2F%23@db:5432/onemc?sslmode=disable"
+	if got := c.DSN(); got != want {
+		t.Errorf("DSN() = %q, want %q", got, want)
+	}
+}

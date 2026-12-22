@@ -1,0 +1,12 @@
+NAME,PHONE NUMBER,EMAIL,GROUP,NAME,JANUARY,FEBRUARY,MARCH,APRIL,MAY,JUNE,JULY,AUGUST,SEPTEMBER,OCTOBER,NOVEMBER,DECEMBER
+Test Member One,024 000 0001,One@Example.com,aureus,Test Member One,"1,500.00",1500,,,,,,,,,,
+Test Member Two,+233200000002,shared@example.com,BASILEUS,Test Member Two,250,,0,,,,,,,,,"2,000"
+Test Member Three,+44 7911 123456,shared@example.com,AUREUS,Test Member Three,,,,,,,,,,,,
+  Test   Member Four ,0240000004,not-an-email,FISCUS,Test Member Four,GHS 100.5,,,,,,,,,,,
+,0240000005,,AUREUS,,100,,,,,,,,,,,
+Test Member Six,,,AUREUS,Test Member Six,,,,,,,,,,,,
+Test Member Seven,12345,,AUREUS,Test Member Seven,,,,,,,,,,,,
+Test Member Eight,0240000001,,AUREUS,Test Member Eight,,,,,,,,,,,,
+Test Member Nine,0240000009,,AUREUS,Test Member Nine,abc,,,,,,,,,,,
+,,,,,,,,,,,,,,,,
+Total,,,,,"1,850.00",1500,0,0,0,0,0,0,0,0,0,"2,000"

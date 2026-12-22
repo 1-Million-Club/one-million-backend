@@ -1,0 +1,207 @@
+// Command onemc runs operational tasks.
+//
+//	onemc migrate up|down|status|version
+//	onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
+//	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/1-Million-Club/one-million-backend/internal/config"
+	"github.com/1-Million-Club/one-million-backend/internal/database"
+	"github.com/1-Million-Club/one-million-backend/internal/importer"
+)
+
+const usage = `usage:
+  onemc migrate up|down|status|version
+  onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
+  onemc import backfill [--dry-run] [--year 2026] <sheet.csv>`
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+		slog.Error("onemc failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) < 2 {
+		return errors.New(usage)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "migrate":
+		if err := database.Migrate(ctx, cfg.DB.DSN(), args[1]); err != nil {
+			return err
+		}
+		slog.Info("migrate finished", "command", args[1])
+		return nil
+	case "import":
+		switch args[1] {
+		case "members":
+			return importMembers(ctx, cfg, args[2:], out)
+		case "backfill":
+			return importBackfill(ctx, cfg, args[2:], out)
+		}
+		return errors.New(usage)
+	default:
+		return errors.New(usage)
+	}
+}
+
+func importMembers(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("import members", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing members")
+	intakeYear := fs.Int("intake-year", 2026, "the year these members first joined")
+	intakeLabel := fs.String("intake-label", "", `the group within the year, for example "Cohort 2"`)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New(usage)
+	}
+
+	sheet, sum, err := loadSheet(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	res, err := importer.ImportMembers(ctx, pool, sheet, importer.MemberOptions{
+		DryRun: *dryRun, FileSHA256: sum[:], IntakeYear: *intakeYear, IntakeLabel: *intakeLabel,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\nColumn 3 of this sheet: %s\n", sheet.ColumnC)
+	printMemberResult(out, res)
+	return nil
+}
+
+func importBackfill(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("import backfill", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing contributions")
+	year := fs.Int("year", 2026, "the year the sheet's January to December columns belong to")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New(usage)
+	}
+	sheet, sum, err := loadSheet(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	res, err := importer.ImportBackfill(ctx, pool, sheet, importer.BackfillOptions{
+		DryRun: *dryRun, FileSHA256: sum[:], Year: *year,
+	})
+	if err != nil {
+		return err
+	}
+
+	mode := "REAL RUN"
+	created, updated, voided := "contributions created", "amounts updated", "months voided"
+	if res.DryRun {
+		mode = "DRY RUN (nothing was changed)"
+		created, updated, voided = "would be created", "would be updated", "would be voided"
+	}
+	fmt.Fprintf(out, "\nBackfill for %d, %s, import run %d\n\n", *year, mode, res.RunID)
+	printCounts(out, []countLine{
+		{"rows read", res.Read}, {"members matched", res.Members}, {created, res.Created},
+		{updated, res.Updated}, {voided, res.Voided}, {"months unchanged", res.Unchanged},
+		{"refused rows", len(res.Refused)}, {"warnings", len(res.Warnings)},
+	})
+	printProblems(out, "Refused rows (not imported)", res.Refused)
+	printProblems(out, "Warnings (worth a look)", res.Warnings)
+	fmt.Fprintln(out)
+	return nil
+}
+
+func loadSheet(path string) (*importer.Sheet, [32]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("reading sheet: %w", err)
+	}
+	sheet, err := importer.ReadSheet(bytes.NewReader(data))
+	if err != nil {
+		return nil, [32]byte{}, err
+	}
+	return sheet, sha256.Sum256(data), nil
+}
+
+type countLine struct {
+	label string
+	n     int
+}
+
+func printCounts(out io.Writer, lines []countLine) {
+	for _, l := range lines {
+		fmt.Fprintf(out, "  %-20s %d\n", l.label, l.n)
+	}
+}
+
+// printMemberResult shows counts and problems by line number. It never prints
+// a name, email or amount; phones appear only masked.
+func printMemberResult(out io.Writer, res *importer.MemberResult) {
+	mode := "REAL RUN"
+	if res.DryRun {
+		mode = "DRY RUN (nothing was changed)"
+	}
+	fmt.Fprintf(out, "\n%s, import run %d\n\n", mode, res.RunID)
+	created, updated := "created", "updated"
+	if res.DryRun {
+		created, updated = "would be created", "would be updated"
+	}
+	printCounts(out, []countLine{
+		{"rows read", res.Read}, {created, res.Created}, {updated, res.Updated},
+		{"unchanged", res.Unchanged}, {"refused", len(res.Refused)}, {"warnings", len(res.Warnings)},
+	})
+
+	printProblems(out, "Refused rows (not imported)", res.Refused)
+	printProblems(out, "Warnings (imported, worth a look)", res.Warnings)
+	fmt.Fprintln(out)
+}
+
+func printProblems(out io.Writer, title string, problems []importer.Problem) {
+	if len(problems) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\n%s\n", title)
+	tw := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "  LINE\tCOLUMN\tREASON\tDETAIL")
+	for _, p := range problems {
+		fmt.Fprintf(tw, "  %d\t%s\t%s\t%s\n", p.Line, p.Column, p.Code, p.Hint)
+	}
+	_ = tw.Flush()
+}

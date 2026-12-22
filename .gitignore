@@ -1,0 +1,16 @@
+# Build output
+bin/
+coverage.out
+coverage.html
+
+# Local config
+.env
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Sheet exports hold member data. Only fake test fixtures are committed.
+*.csv
+!internal/importer/testdata/*.csv
