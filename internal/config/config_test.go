@@ -16,7 +16,8 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "p@ss word")
 	t.Setenv("DB_NAME", "onemc")
 	// Clear optional variables a developer's shell may have loaded from .env.
-	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT"} {
+	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT",
+		"APP_ENV", "LOG_LEVEL", "HTTP_ADDR", "HTTP_SHUTDOWN_TIMEOUT"} {
 		t.Setenv(k, "")
 	}
 }
@@ -86,5 +87,42 @@ func TestDBConfig_DSN_EscapesPassword(t *testing.T) {
 	want := "postgres://onemc_owner:p%40ss%20word%2F%23@db:5432/onemc?sslmode=disable"
 	if got := c.DSN(); got != want {
 		t.Errorf("DSN() = %q, want %q", got, want)
+	}
+}
+
+func TestLoad_HTTPDefaults(t *testing.T) {
+	setRequiredEnv(t)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Env != "development" {
+		t.Errorf("Env = %q, want development", cfg.Env)
+	}
+	if cfg.HTTP.Addr != ":8080" {
+		t.Errorf("Addr = %q, want :8080", cfg.HTTP.Addr)
+	}
+	if cfg.HTTP.ShutdownTimeout != 20*time.Second {
+		t.Errorf("ShutdownTimeout = %v, want 20s", cfg.HTTP.ShutdownTimeout)
+	}
+	if cfg.LogLevel.String() != "INFO" {
+		t.Errorf("LogLevel = %v, want INFO", cfg.LogLevel)
+	}
+}
+
+func TestLoad_BadEnvAndLogLevel(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("APP_ENV", "prod")
+	t.Setenv("LOG_LEVEL", "loud")
+
+	_, err := config.Load()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, k := range []string{"APP_ENV", "LOG_LEVEL"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("error %q does not name %s", err, k)
+		}
 	}
 }

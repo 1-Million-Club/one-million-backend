@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -13,7 +14,16 @@ import (
 
 // Config is the full application configuration.
 type Config struct {
-	DB DBConfig
+	Env      string // development, staging or production
+	LogLevel slog.Level
+	HTTP     HTTPConfig
+	DB       DBConfig
+}
+
+// HTTPConfig holds the API server settings.
+type HTTPConfig struct {
+	Addr            string
+	ShutdownTimeout time.Duration
 }
 
 // DBConfig holds the PostgreSQL connection settings.
@@ -68,15 +78,32 @@ func Load() (*Config, error) {
 	}
 	db.Port = port
 
-	db.MaxConns = int32(intOr("DB_MAX_CONNS", 10, &errs))
-	db.MinConns = int32(intOr("DB_MIN_CONNS", 2, &errs))
+	db.MaxConns = connCount("DB_MAX_CONNS", 10, &errs)
+	db.MinConns = connCount("DB_MIN_CONNS", 2, &errs)
 	db.ConnMaxLifetime = durationOr("DB_CONN_MAX_LIFETIME", 30*time.Minute, &errs)
 	db.AcquireTimeout = durationOr("DB_ACQUIRE_TIMEOUT", 5*time.Second, &errs)
+
+	env := envOr("APP_ENV", "development")
+	switch env {
+	case "development", "staging", "production":
+	default:
+		errs = append(errs, fmt.Errorf("APP_ENV must be development, staging or production, not %q", env))
+	}
+
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(envOr("LOG_LEVEL", "info"))); err != nil {
+		errs = append(errs, fmt.Errorf("LOG_LEVEL must be debug, info, warn or error: %w", err))
+	}
+
+	httpCfg := HTTPConfig{
+		Addr:            envOr("HTTP_ADDR", ":8080"),
+		ShutdownTimeout: durationOr("HTTP_SHUTDOWN_TIMEOUT", 20*time.Second, &errs),
+	}
 
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("loading config: %w", errors.Join(errs...))
 	}
-	return &Config{DB: db}, nil
+	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db}, nil
 }
 
 func envOr(key, fallback string) string {
@@ -97,6 +124,16 @@ func intOr(key string, fallback int, errs *[]error) int {
 		return fallback
 	}
 	return n
+}
+
+// connCount reads a pool size, which must fit between 0 and 1000.
+func connCount(key string, fallback int, errs *[]error) int32 {
+	n := intOr(key, fallback, errs)
+	if n < 0 || n > 1000 {
+		*errs = append(*errs, fmt.Errorf("%s must be between 0 and 1000", key))
+		return int32(fallback) //nolint:gosec // fallback is a small constant
+	}
+	return int32(n) //nolint:gosec // range checked above
 }
 
 func durationOr(key string, fallback time.Duration, errs *[]error) time.Duration {

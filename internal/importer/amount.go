@@ -26,7 +26,7 @@ func ParseAmount(cell string) (int64, error) {
 	if whole == "" {
 		whole = "0"
 	}
-	if !allDigits(whole) || (hasFrac && (len(frac) == 0 || len(frac) > 2 || !allDigits(frac))) {
+	if !allDigits(whole) || (hasFrac && (frac == "" || len(frac) > 2 || !allDigits(frac))) {
 		return 0, errBadAmount
 	}
 	for len(frac) < 2 {
@@ -37,7 +37,10 @@ func ParseAmount(cell string) (int64, error) {
 	if err != nil || cedis > 1_000_000_000 {
 		return 0, errBadAmount
 	}
-	pesewas, _ := strconv.ParseInt(frac, 10, 64)
+	pesewas, err := strconv.ParseInt(frac, 10, 64)
+	if err != nil {
+		return 0, errBadAmount
+	}
 	return cedis*100 + pesewas, nil
 }
 
