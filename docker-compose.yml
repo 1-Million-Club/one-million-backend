@@ -16,5 +16,25 @@ services:
       timeout: 5s
       retries: 5
 
+  # Started with `make docker-api`; `make docker-up` runs Postgres only.
+  api:
+    profiles: ["api"]
+    build: .
+    container_name: onemc-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      HTTP_ADDR: ":8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: onemc_owner
+      DB_PASSWORD: onemc_dev
+      DB_NAME: onemc
+      DB_SSLMODE: disable
+    ports:
+      - "8080:8080"
+
 volumes:
   pgdata:

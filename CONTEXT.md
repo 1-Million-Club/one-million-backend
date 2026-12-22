@@ -1,77 +1,49 @@
-# 1 Million Club — Context Glossary
+# 1 Million Club: glossary
 
-The canonical language of the 1MC platform. This is a glossary, not a spec —
-no implementation details. When a term here conflicts with how someone speaks,
-the glossary wins until deliberately changed.
+The words we use for V1, in code, the API, the database and the app. When this file and someone's habit disagree, this file wins until we change it on purpose. Rules and details live in `docs/v1-backend-roadmap.md` and `docs/database-design/`.
 
-## Terms
+The older MLP words (check-in, steward, subgroup, cohort entry payment) are retired. The platform never holds or moves members' money.
 
-### Member
-A participant in the Club working toward the GHS 1,000,000 goal. Identified by a
-`1MC-XXXXX` **Member Code**. A Member self-reports investment activity; the
-platform never holds or processes their funds.
+## People
 
-### Admin
-Desmond and support staff. Full visibility over all Member data including
-amounts. Manages cohorts, subgroups, and steward assignments. An Admin is *not*
-the payer for membership — see [[Cohort Entry Payment]].
+**Member.** Someone in the club working toward GHS 1,000,000. Identified by a member code like `1MC-00042` and by one phone number. Members only come from the cohort sheet import; the app never creates one.
 
-### Progress Steward
-A rotational role held by a Member within a Subgroup. Sees subgroup check-in
-**status** (checked-in / not-checked-in) only — never amounts, never financial
-data, never member detail beyond their own subgroup.
+**Reviewer.** Desmond or a named helper who checks proof in the admin web. Signs in with Google and must be on the allow-list.
 
-### Cohort Entry Payment
-The one-time membership fee a **Member pays individually** for themselves via
-Paystack (self-serve — one Paystack transaction equals exactly one Member).
-This is the *only* money the platform touches. It is never a Member's investment
-funds. An Admin never pays it on a Member's behalf; admin-added members are a
-separate no-payment path.
+## Joining
 
-**Provisioning invariant:** a Member account comes into existence *only* through
-a Cohort Entry Payment (or the explicit Admin no-payment path). No other flow
-creates a Member. In particular, signing in with Google/Apple never creates an
-account — OAuth is an authentication method against an already-paid Member, never
-a registration path. An unknown OAuth email is bounced to payment, not enrolled.
+**Cohort.** One calendar year of the club, for example the 2027 cohort.
 
-### Check-In
-A Member's self-reported investment record for one period. Trust-based: no
-screenshot, transaction reference, or proof is required. Carries an `amount`.
+**Intake label.** Which group within a year a member joined with ("Cohort 1", "Cohort 2"). Reporting only.
 
-### Check-In Status
-A *projection* of a Check-In to a single fact — checked-in vs. not-checked-in
-for a period — with **no amount**. This is a distinct concept from the Check-In
-itself, not a filtered view of it: the amount column is never selected on any
-path a Progress Steward can reach. Stewards see Status; Members and Admins see
-the full Check-In (own / all respectively).
+**Membership period.** A member's place in one cohort, `active` or `ended`. A member whose period ended is **lapsed**: they keep tracking but leave the leaderboard.
 
-### Check-In Revision
-An append-only record of every mutation to a Check-In (create / edit / delete),
-capturing the prior values, who changed it, when, and why. A Check-In is never
-destructively updated or hard-deleted — the current `check_ins` row is a
-snapshot; the revision log is the lineage. A "delete" is a soft-delete revision.
+**Claim.** The first sign-in. After the code, the member sees their name and cohort and confirms it's them. "This isn't my account" flags it for the team instead.
 
-### Proof of Contribution
-A screenshot or document evidencing a deposit. **Out of scope for MLP.** The
-platform is trust-based: Members self-report and never submit proof. Storing a
-deposit screenshot would itself be financial-account-identifying data, which the
-trust constraint forbids. (Tech Reqs §2 floats optional proof; the MLP
-deliberately declines it — see [[Check-In]].)
+## Money
 
-### Cohort
-A group of ~60–100 Members sharing a start date and check-in cadence.
+**Contribution.** One amount a member put toward the million on a date. Its **type** is `savings` or `investment`; both count. 2026 entries from the sheet are `unspecified`.
 
-### AI Assistant
-An educational financial-literacy chatbot (Gemini Flash). Scoped to a fixed list
-of financial-math topics + general education; it gives **education, never advice**
-— the platform is not an investment product. Two enforcement layers: it is
-*architecturally* unable to read Member data (the `ai` module depends only on
-`common`), and an "educational only — not financial advice" disclaimer is
-appended **in code** to every response so a prompt jailbreak cannot strip it.
-Out-of-scope questions are declined gracefully (no admin escalation at MLP). Chat
-history is per-Conversation, retained 90 days.
+**Evidence.** A screenshot or PDF proving a contribution. Optional.
 
+**Recorded.** A contribution with no evidence. Counts for the member's own total and streak, never reviewed, never on the leaderboard.
 
-### Subgroup
-A ~6-Member accountability unit within a Cohort, grouped by investment frequency
-and amount band. Hosts one active Progress Steward.
+**Review.** A reviewer approving or rejecting a contribution that has evidence. Each submission is one review round.
+
+**Verified.** What the app shows for an approved contribution. Only verified contributions count on the leaderboard.
+
+**Backfill.** 2026 history imported from the cohort sheet, one approved contribution per member per month.
+
+## Progress
+
+**Target month.** The month and year a member aims to reach GHS 1,000,000 by. The amount is fixed; only the month is theirs.
+
+**Monthly share.** What's left of the million divided by the months to the target month, fixed each 1 January.
+
+**Pace.** A month's verified contributions divided by the monthly share. 120% beats 90% regardless of amounts.
+
+**Streak.** Consecutive months with at least one recorded, pending or approved contribution.
+
+**Leaderboard.** The cohort ranked by pace for one month. Live during the month, **locked** on the 5th of the next, with gold, silver and bronze for the top three.
+
+**Display name.** What others see: a username by default, or first name and last initial ("Josiah K.") if the member chooses.

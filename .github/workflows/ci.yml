@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: onemc_owner
+          POSTGRES_PASSWORD: onemc_dev
+          POSTGRES_DB: onemc
+        ports: ["5491:5432"]
+        options: >-
+          --health-cmd "pg_isready -U onemc_owner -d onemc"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Generated code matches the specs
+        run: make api-check
+      - name: Test (with integration tests)
+        run: go test ./... -race -count=1
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint OpenAPI specs
+        run: npx --yes @redocly/cli@latest lint api/app.yaml api/admin.yaml
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The gitleaks CLI, not gitleaks-action: the action needs a paid licence for organisation repos.
+      - name: Scan for secrets
+        run: docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.30.0 git /repo --no-banner --redact
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t onemc:ci .
