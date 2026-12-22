@@ -43,8 +43,8 @@ func TestImportBackfill(t *testing.T) {
 		if res.Created != 5 {
 			t.Errorf("would create %d, want 5", res.Created)
 		}
-		if n := intQuery(t, pool, `SELECT count(*) FROM investment`); n != 0 {
-			t.Errorf("investments after dry run = %d", n)
+		if n := intQuery(t, pool, `SELECT count(*) FROM contribution`); n != 0 {
+			t.Errorf("contributions after dry run = %d", n)
 		}
 	})
 
@@ -56,14 +56,14 @@ func TestImportBackfill(t *testing.T) {
 		if res.Members != 4 || res.Created != 5 {
 			t.Errorf("members %d created %d, want 4 and 5", res.Members, res.Created)
 		}
-		if n := intQuery(t, pool, `SELECT count(*) FROM investment
-			WHERE status = 'approved' AND source = 'backfill' AND extract(day from investment_date) = 15`); n != 5 {
+		if n := intQuery(t, pool, `SELECT count(*) FROM contribution
+			WHERE status = 'approved' AND source = 'backfill' AND extract(day from contribution_date) = 15`); n != 5 {
 			t.Errorf("approved backfill entries on the 15th = %d, want 5", n)
 		}
-		if n := intQuery(t, pool, `SELECT count(*) FROM investment_revision WHERE kind = 'backfilled'`); n != 5 {
+		if n := intQuery(t, pool, `SELECT count(*) FROM contribution_revision WHERE kind = 'backfilled'`); n != 5 {
 			t.Errorf("revisions = %d, want 5", n)
 		}
-		total := intQuery(t, pool, `SELECT sum(amount_minor)::int FROM investment i JOIN member m ON m.id = i.member_id
+		total := intQuery(t, pool, `SELECT sum(amount_minor)::int FROM contribution i JOIN member m ON m.id = i.member_id
 			WHERE m.phone = '+233240000001'`)
 		if total != 300000 {
 			t.Errorf("member one total = %d pesewas, want 300000 (GHS 3,000)", total)
@@ -95,11 +95,11 @@ func TestImportBackfill(t *testing.T) {
 		if res.Updated != 1 || res.Voided != 1 {
 			t.Errorf("updated %d voided %d, want 1 and 1", res.Updated, res.Voided)
 		}
-		if n := intQuery(t, pool, `SELECT count(*) FROM investment WHERE status = 'voided'
+		if n := intQuery(t, pool, `SELECT count(*) FROM contribution WHERE status = 'voided'
 			AND void_reason_code = 'removed_from_sheet' AND voided_actor_kind = 'system'`); n != 1 {
 			t.Errorf("voided entries = %d, want 1", n)
 		}
-		if n := intQuery(t, pool, `SELECT count(*) FROM investment_revision WHERE reason_code = 'sheet_changed'`); n != 1 {
+		if n := intQuery(t, pool, `SELECT count(*) FROM contribution_revision WHERE reason_code = 'sheet_changed'`); n != 1 {
 			t.Errorf("sheet_changed revisions = %d, want 1", n)
 		}
 

@@ -47,8 +47,8 @@ func columns(t *testing.T, pool *pgxpool.Pool, schema, view string) map[string]b
 func TestReporting(t *testing.T) {
 	pool, _ := setupTestDB(t)
 	member := newMember(t, pool)
-	inv := newInvestment(t, pool, member)
-	if _, err := pool.Exec(ctx(t), `UPDATE investment SET status = 'approved' WHERE id = $1`, inv); err != nil {
+	inv := newContribution(t, pool, member)
+	if _, err := pool.Exec(ctx(t), `UPDATE contribution SET status = 'approved' WHERE id = $1`, inv); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,11 +63,11 @@ func TestReporting(t *testing.T) {
 	t.Run("metabase login reads reporting views", func(t *testing.T) {
 		err := asRole(t, pool, "onemc_metabase", func(tx pgx.Tx) error {
 			var n int
-			if err := tx.QueryRow(ctx(t), `SELECT count(*) FROM reporting.investments`).Scan(&n); err != nil {
+			if err := tx.QueryRow(ctx(t), `SELECT count(*) FROM reporting.contributions`).Scan(&n); err != nil {
 				return err
 			}
 			if n != 1 {
-				t.Errorf("investments visible = %d, want 1", n)
+				t.Errorf("contributions visible = %d, want 1", n)
 			}
 			var ghs float64
 			if err := tx.QueryRow(ctx(t), `SELECT approved_ghs FROM reporting.monthly_totals`).Scan(&ghs); err != nil {
@@ -100,7 +100,41 @@ func TestReporting(t *testing.T) {
 			t.Fatalf("named view: %v", err)
 		}
 		err = asRole(t, pool, "onemc_metabase_named", func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx(t), `SELECT * FROM public.investment`)
+			_, err := tx.Exec(ctx(t), `SELECT * FROM public.contribution`)
+			return err
+		})
+		mustFail(t, err, "permission denied")
+	})
+
+	t.Run("recorded entries count for the member, not the leaderboard", func(t *testing.T) {
+		newContributionWithStatus(t, pool, member, "recorded")
+		var counted, recorded, approved float64
+		err := pool.QueryRow(ctx(t),
+			`SELECT counted_ghs, recorded_ghs, approved_ghs FROM reporting.monthly_totals`).Scan(&counted, &recorded, &approved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counted != 3000 || recorded != 1500 || approved != 1500 {
+			t.Errorf("counted, recorded, approved = %v, %v, %v; want 3000, 1500, 1500", counted, recorded, approved)
+		}
+	})
+
+	t.Run("claim disputes are for the named login only", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO audit_event (action, actor_kind, subject_kind, subject_id, member_id)
+			 VALUES ('member.claim_disputed', 'system', 'member', $1::text, $1::uuid)`, member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = asRole(t, pool, "onemc_metabase_named", func(tx pgx.Tx) error {
+			var name string
+			return tx.QueryRow(ctx(t), `SELECT member_name FROM reporting_named.claim_disputes`).Scan(&name)
+		})
+		if err != nil {
+			t.Fatalf("named login: %v", err)
+		}
+		err = asRole(t, pool, "onemc_metabase", func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx(t), `SELECT * FROM reporting_named.claim_disputes`)
 			return err
 		})
 		mustFail(t, err, "permission denied")
@@ -108,7 +142,7 @@ func TestReporting(t *testing.T) {
 
 	t.Run("no personal columns in any view", func(t *testing.T) {
 		banned := []string{"phone", "email", "reference", "note", "name", "void_reason_note"}
-		for _, view := range []string{"members", "investments", "monthly_totals"} {
+		for _, view := range []string{"members", "contributions", "monthly_totals"} {
 			cols := columns(t, pool, "reporting", view)
 			for _, b := range banned {
 				if cols[b] {

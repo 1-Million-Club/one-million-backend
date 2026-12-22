@@ -32,9 +32,9 @@ type BackfillResult struct {
 	DryRun    bool
 	Read      int
 	Members   int // members whose months were processed
-	Created   int // investments created
-	Updated   int // investments whose amount changed
-	Voided    int // investments voided because the month is now blank
+	Created   int // contributions created
+	Updated   int // contributions whose amount changed
+	Voided    int // contributions voided because the month is now blank
 	Unchanged int
 	Refused   []Problem
 	Warnings  []Problem
@@ -46,7 +46,7 @@ type existingBackfill struct {
 	status string
 }
 
-// ImportBackfill turns each month with an amount into one approved investment,
+// ImportBackfill turns each month with an amount into one approved contribution,
 // matched to members by phone. Re-running is safe: amounts that changed are
 // updated, months that went blank are voided, nothing is ever deleted.
 func ImportBackfill(ctx context.Context, pool *pgxpool.Pool, sheet *Sheet, opts BackfillOptions) (*BackfillResult, error) {
@@ -173,7 +173,7 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 
 func loadBackfill(ctx context.Context, tx pgx.Tx, memberID string, year int) (map[time.Time]existingBackfill, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT id, backfill_month, amount_minor, status FROM investment
+		`SELECT id, backfill_month, amount_minor, status FROM contribution
 		 WHERE member_id = $1 AND backfill_month >= make_date($2, 1, 1) AND backfill_month < make_date($2 + 1, 1, 1)
 		 FOR UPDATE`,
 		memberID, year)
@@ -200,18 +200,18 @@ func createBackfill(ctx context.Context, tx pgx.Tx, memberID string, month time.
 	date := month.AddDate(0, 0, backfillDayOfMonth-1)
 	var id string
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO investment (member_id, amount_minor, investment_date, status, source, import_run_id, backfill_month)
-		 VALUES ($1, $2, $3, 'approved', 'backfill', $4, $5) RETURNING id`,
+		`INSERT INTO contribution (member_id, amount_minor, type, contribution_date, status, source, import_run_id, backfill_month)
+		 VALUES ($1, $2, 'unspecified', $3, 'approved', 'backfill', $4, $5) RETURNING id`,
 		memberID, amount, date, runID, month,
 	).Scan(&id); err != nil {
-		return fmt.Errorf("creating backfill investment: %w", err)
+		return fmt.Errorf("creating backfill contribution: %w", err)
 	}
 	return revise(ctx, tx, id, "backfilled", "approved", runID, "",
-		map[string]any{"amountMinor": []any{nil, amount}, "investmentDate": []any{nil, date.Format(time.DateOnly)}})
+		map[string]any{"amountMinor": []any{nil, amount}, "contributionDate": []any{nil, date.Format(time.DateOnly)}})
 }
 
 func updateBackfill(ctx context.Context, tx pgx.Tx, prev existingBackfill, amount, runID int64) error {
-	if _, err := tx.Exec(ctx, `UPDATE investment SET amount_minor = $2 WHERE id = $1`, prev.id, amount); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE contribution SET amount_minor = $2 WHERE id = $1`, prev.id, amount); err != nil {
 		return fmt.Errorf("updating backfill amount: %w", err)
 	}
 	return revise(ctx, tx, prev.id, "backfilled", prev.status, runID, reasonSheetChanged,
@@ -220,7 +220,7 @@ func updateBackfill(ctx context.Context, tx pgx.Tx, prev existingBackfill, amoun
 
 func voidBackfill(ctx context.Context, tx pgx.Tx, prev existingBackfill, runID int64) error {
 	if _, err := tx.Exec(ctx,
-		`UPDATE investment SET status = 'voided', voided_actor_kind = 'system',
+		`UPDATE contribution SET status = 'voided', voided_actor_kind = 'system',
 		        void_reason_code = $2, void_reason_label = 'Removed from the cohort sheet'
 		 WHERE id = $1`,
 		prev.id, reasonRemovedFromSheet,
@@ -231,11 +231,11 @@ func voidBackfill(ctx context.Context, tx pgx.Tx, prev existingBackfill, runID i
 		map[string]any{"status": []any{prev.status, "voided"}})
 }
 
-func revise(ctx context.Context, tx pgx.Tx, investmentID, kind, statusAfter string, runID int64, reason string, changes map[string]any) error {
+func revise(ctx context.Context, tx pgx.Tx, contributionID, kind, statusAfter string, runID int64, reason string, changes map[string]any) error {
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO investment_revision (investment_id, kind, status_after, import_run_id, changes, actor_kind, reason_code)
+		`INSERT INTO contribution_revision (contribution_id, kind, status_after, import_run_id, changes, actor_kind, reason_code)
 		 VALUES ($1, $2, $3, $4, $5, 'system', nullif($6, ''))`,
-		investmentID, kind, statusAfter, runID, changes, reason,
+		contributionID, kind, statusAfter, runID, changes, reason,
 	); err != nil {
 		return fmt.Errorf("writing revision: %w", err)
 	}

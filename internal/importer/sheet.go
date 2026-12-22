@@ -1,5 +1,5 @@
 // Package importer reads the cohort Google Sheet (exported as CSV) into members
-// and 2026 backfill investments. See docs/v1-backend-roadmap.md ("The cohort sheet").
+// and 2026 backfill contributions. See docs/v1-backend-roadmap.md ("The cohort sheet").
 //
 // Nothing in this package logs or returns a raw name, phone, email or amount
 // from the sheet. Problems are reported by row number and a reason code.

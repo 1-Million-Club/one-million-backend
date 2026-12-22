@@ -7,7 +7,7 @@ started: 2026-11-30
 
 # 1MC V1 database design
 
-The working record of schema decisions for the V1 backend (Go, Postgres 18, goose, sqlc). Decisions land here first; code follows. Migrations 00001–00006 are built from DB-1 to DB-27. DB-28 onwards came from the Figma review on 22 December and aren't migrated yet.
+The working record of schema decisions for the V1 backend (Go, Postgres 18, goose, sqlc). Decisions land here first; code follows. Migrations 00001–00006 are built from DB-1 to DB-27. DB-28 onwards came from the Figma review on 22 December. Migration 00007 applies them to the tables that exist so far; the rest (leaderboard results, Learn, sessions, notifications) come with their own areas.
 
 Scope and product rules come from `../v1-backend-roadmap.md`. Where the two disagree, the roadmap wins until this design changes it on purpose.
 

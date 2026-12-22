@@ -105,7 +105,7 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 
 func importBackfill(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("import backfill", flag.ContinueOnError)
-	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing investments")
+	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing contributions")
 	year := fs.Int("year", 2026, "the year the sheet's January to December columns belong to")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -131,7 +131,7 @@ func importBackfill(ctx context.Context, cfg *config.Config, args []string, out 
 	}
 
 	mode := "REAL RUN"
-	created, updated, voided := "investments created", "amounts updated", "months voided"
+	created, updated, voided := "contributions created", "amounts updated", "months voided"
 	if res.DryRun {
 		mode = "DRY RUN (nothing was changed)"
 		created, updated, voided = "would be created", "would be updated", "would be voided"

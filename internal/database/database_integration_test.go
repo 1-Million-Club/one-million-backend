@@ -111,15 +111,20 @@ func newMember(t *testing.T, pool *pgxpool.Pool) string {
 	return id
 }
 
-func newInvestment(t *testing.T, pool *pgxpool.Pool, memberID string) string {
+func newContribution(t *testing.T, pool *pgxpool.Pool, memberID string) string {
+	t.Helper()
+	return newContributionWithStatus(t, pool, memberID, "pending")
+}
+
+func newContributionWithStatus(t *testing.T, pool *pgxpool.Pool, memberID, status string) string {
 	t.Helper()
 	var id string
 	err := pool.QueryRow(ctx(t),
-		`INSERT INTO investment (member_id, amount_minor, investment_date, status, source)
-		 VALUES ($1, 150000, '2027-01-03', 'pending', 'app') RETURNING id`, memberID,
+		`INSERT INTO contribution (member_id, amount_minor, type, contribution_date, status, source)
+		 VALUES ($1, 150000, 'savings', '2027-01-03', $2, 'app') RETURNING id`, memberID, status,
 	).Scan(&id)
 	if err != nil {
-		t.Fatalf("inserting investment: %v", err)
+		t.Fatalf("inserting contribution: %v", err)
 	}
 	return id
 }
@@ -151,7 +156,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 7; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -198,13 +203,34 @@ func TestMember_Rules(t *testing.T) {
 		}
 	})
 
+	t.Run("target month is the 1st", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE member SET target_month = '2035-06-15' WHERE id = $1`, id)
+		mustFail(t, err, "member_target_month_check")
+		if _, err = pool.Exec(ctx(t), `UPDATE member SET target_month = '2035-06-01' WHERE id = $1`, id); err != nil {
+			t.Fatalf("valid target month refused: %v", err)
+		}
+	})
+
+	t.Run("every member gets their own avatar seed", func(t *testing.T) {
+		other := newMember(t, pool)
+		var a, b string
+		if err := pool.QueryRow(ctx(t),
+			`SELECT (SELECT avatar_seed FROM member WHERE id = $1), (SELECT avatar_seed FROM member WHERE id = $2)`,
+			id, other).Scan(&a, &b); err != nil {
+			t.Fatal(err)
+		}
+		if len(a) != 32 || a == b {
+			t.Errorf("avatar seeds %q and %q, want two different 32-character seeds", a, b)
+		}
+	})
+
 	t.Run("members are never deleted", func(t *testing.T) {
 		_, err := pool.Exec(ctx(t), `DELETE FROM member WHERE id = $1`, id)
 		mustFail(t, err, "cannot be deleted")
 	})
 }
 
-func TestInvestment_StatusMoves(t *testing.T) {
+func TestContribution_StatusMoves(t *testing.T) {
 	pool, _ := setupTestDB(t)
 	member := newMember(t, pool)
 
@@ -216,15 +242,15 @@ func TestInvestment_StatusMoves(t *testing.T) {
 		{"pending to approved to withdrawn", []string{"approved", "withdrawn"}, ""},
 		{"rejected then resubmitted then approved", []string{"rejected", "pending", "approved"}, ""},
 		{"approved cannot go back to pending", []string{"approved", "pending"}, "cannot move from approved to pending"},
-		{"withdrawn is final", []string{"withdrawn", "pending"}, "withdrawn investment cannot change"},
+		{"withdrawn is final", []string{"withdrawn", "pending"}, "withdrawn contribution cannot change"},
 		{"rejected cannot be withdrawn", []string{"rejected", "withdrawn"}, "cannot move from rejected to withdrawn"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inv := newInvestment(t, pool, member)
+			inv := newContribution(t, pool, member)
 			var err error
 			for _, s := range tt.path {
-				_, err = pool.Exec(ctx(t), `UPDATE investment SET status = $1 WHERE id = $2`, s, inv)
+				_, err = pool.Exec(ctx(t), `UPDATE contribution SET status = $1 WHERE id = $2`, s, inv)
 				if err != nil {
 					break
 				}
@@ -239,35 +265,64 @@ func TestInvestment_StatusMoves(t *testing.T) {
 		})
 	}
 
+	t.Run("recorded entries move to pending, never straight to approved", func(t *testing.T) {
+		c := newContributionWithStatus(t, pool, member, "recorded")
+		_, err := pool.Exec(ctx(t), `UPDATE contribution SET status = 'approved' WHERE id = $1`, c)
+		mustFail(t, err, "cannot move from recorded to approved")
+		for _, s := range []string{"pending", "approved"} {
+			if _, err := pool.Exec(ctx(t), `UPDATE contribution SET status = $1 WHERE id = $2`, s, c); err != nil {
+				t.Fatalf("moving to %s: %v", s, err)
+			}
+		}
+	})
+
+	t.Run("a recorded entry can be edited and withdrawn", func(t *testing.T) {
+		c := newContributionWithStatus(t, pool, member, "recorded")
+		if _, err := pool.Exec(ctx(t), `UPDATE contribution SET amount_minor = 99900 WHERE id = $1`, c); err != nil {
+			t.Fatalf("editing: %v", err)
+		}
+		if _, err := pool.Exec(ctx(t), `UPDATE contribution SET status = 'withdrawn' WHERE id = $1`, c); err != nil {
+			t.Fatalf("withdrawing: %v", err)
+		}
+	})
+
+	t.Run("only backfill may leave the type unspecified", func(t *testing.T) {
+		c := newContribution(t, pool, member)
+		_, err := pool.Exec(ctx(t), `UPDATE contribution SET type = 'unspecified' WHERE id = $1`, c)
+		mustFail(t, err, "contribution_type_source_check")
+		_, err = pool.Exec(ctx(t), `UPDATE contribution SET type = 'crypto' WHERE id = $1`, c)
+		mustFail(t, err, "contribution_type_check")
+	})
+
 	t.Run("a void needs a reason and an actor", func(t *testing.T) {
-		inv := newInvestment(t, pool, member)
-		_, err := pool.Exec(ctx(t), `UPDATE investment SET status = 'voided' WHERE id = $1`, inv)
-		mustFail(t, err, "investment_void_check")
+		inv := newContribution(t, pool, member)
+		_, err := pool.Exec(ctx(t), `UPDATE contribution SET status = 'voided' WHERE id = $1`, inv)
+		mustFail(t, err, "contribution_void_check")
 	})
 
 	t.Run("the member never changes", func(t *testing.T) {
-		inv := newInvestment(t, pool, member)
+		inv := newContribution(t, pool, member)
 		other := newMember(t, pool)
-		_, err := pool.Exec(ctx(t), `UPDATE investment SET member_id = $1 WHERE id = $2`, other, inv)
+		_, err := pool.Exec(ctx(t), `UPDATE contribution SET member_id = $1 WHERE id = $2`, other, inv)
 		mustFail(t, err, "are fixed")
 	})
 
-	t.Run("investments are never deleted", func(t *testing.T) {
-		inv := newInvestment(t, pool, member)
-		_, err := pool.Exec(ctx(t), `DELETE FROM investment WHERE id = $1`, inv)
+	t.Run("contributions are never deleted", func(t *testing.T) {
+		inv := newContribution(t, pool, member)
+		_, err := pool.Exec(ctx(t), `DELETE FROM contribution WHERE id = $1`, inv)
 		mustFail(t, err, "cannot be deleted")
 	})
 }
 
-func TestInvestment_Backfill(t *testing.T) {
+func TestContribution_Backfill(t *testing.T) {
 	pool, _ := setupTestDB(t)
 	member := newMember(t, pool)
 	run := newImportRun(t, pool)
 
 	insert := func(month string) error {
 		_, err := pool.Exec(ctx(t),
-			`INSERT INTO investment (member_id, amount_minor, investment_date, status, source, import_run_id, backfill_month)
-			 VALUES ($1, 150000, $2::date + 14, 'approved', 'backfill', $3, $2::date)`, member, month, run)
+			`INSERT INTO contribution (member_id, amount_minor, type, contribution_date, status, source, import_run_id, backfill_month)
+			 VALUES ($1, 150000, 'unspecified', $2::date + 14, 'approved', 'backfill', $3, $2::date)`, member, month, run)
 		return err
 	}
 
@@ -275,27 +330,27 @@ func TestInvestment_Backfill(t *testing.T) {
 		t.Fatalf("first backfill row: %v", err)
 	}
 	t.Run("one entry per member per month", func(t *testing.T) {
-		mustFail(t, insert("2026-03-01"), "investment_member_backfill_month_key")
+		mustFail(t, insert("2026-03-01"), "contribution_member_backfill_month_key")
 	})
 	t.Run("backfill month is the 1st", func(t *testing.T) {
-		mustFail(t, insert("2026-04-02"), "investment_backfill_month_check")
+		mustFail(t, insert("2026-04-02"), "contribution_backfill_month_check")
 	})
 	t.Run("app entries carry no import run", func(t *testing.T) {
 		_, err := pool.Exec(ctx(t),
-			`INSERT INTO investment (member_id, amount_minor, investment_date, status, source, import_run_id)
-			 VALUES ($1, 1000, '2027-01-01', 'pending', 'app', $2)`, member, run)
-		mustFail(t, err, "investment_backfill_run_check")
+			`INSERT INTO contribution (member_id, amount_minor, type, contribution_date, status, source, import_run_id)
+			 VALUES ($1, 1000, 'savings', '2027-01-01', 'pending', 'app', $2)`, member, run)
+		mustFail(t, err, "contribution_backfill_run_check")
 	})
 }
 
 func TestInsertOnly_RevisionsAndAudit(t *testing.T) {
 	pool, _ := setupTestDB(t)
 	member := newMember(t, pool)
-	inv := newInvestment(t, pool, member)
+	inv := newContribution(t, pool, member)
 
 	var revID int64
 	err := pool.QueryRow(ctx(t),
-		`INSERT INTO investment_revision (investment_id, kind, status_after, changes, actor_kind, by_member_id, reason_note)
+		`INSERT INTO contribution_revision (contribution_id, kind, status_after, changes, actor_kind, by_member_id, reason_note)
 		 VALUES ($1, 'submitted', 'pending', '{"note": ["", "my note"]}', 'member', $2, 'private')
 		 RETURNING id`, inv, member).Scan(&revID)
 	if err != nil {
@@ -303,18 +358,18 @@ func TestInsertOnly_RevisionsAndAudit(t *testing.T) {
 	}
 
 	t.Run("revision update refused", func(t *testing.T) {
-		_, err := pool.Exec(ctx(t), `UPDATE investment_revision SET kind = 'approved' WHERE id = $1`, revID)
+		_, err := pool.Exec(ctx(t), `UPDATE contribution_revision SET kind = 'approved' WHERE id = $1`, revID)
 		mustFail(t, err, "insert-only")
 	})
 	t.Run("revision delete refused", func(t *testing.T) {
-		_, err := pool.Exec(ctx(t), `DELETE FROM investment_revision WHERE id = $1`, revID)
+		_, err := pool.Exec(ctx(t), `DELETE FROM contribution_revision WHERE id = $1`, revID)
 		mustFail(t, err, "insert-only")
 	})
 	t.Run("actor must match its column", func(t *testing.T) {
 		_, err := pool.Exec(ctx(t),
-			`INSERT INTO investment_revision (investment_id, kind, status_after, actor_kind)
+			`INSERT INTO contribution_revision (contribution_id, kind, status_after, actor_kind)
 			 VALUES ($1, 'approved', 'approved', 'admin')`, inv)
-		mustFail(t, err, "investment_revision_actor_check")
+		mustFail(t, err, "contribution_revision_actor_check")
 	})
 	t.Run("audit update refused", func(t *testing.T) {
 		var auditID int64
@@ -343,7 +398,7 @@ func TestInsertOnly_RevisionsAndAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = tx.Exec(ctx(t),
-			`UPDATE investment_revision SET reason_note = NULL, changes = changes - 'note' WHERE id = $1`, revID)
+			`UPDATE contribution_revision SET reason_note = NULL, changes = changes - 'note' WHERE id = $1`, revID)
 		if err != nil {
 			t.Fatalf("erasure update refused: %v", err)
 		}
