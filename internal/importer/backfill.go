@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const statusVoided = "voided"
+
 // Backfill reason and problem codes.
 const (
 	ReasonMemberNotFound   = "member_not_found"
@@ -120,7 +122,7 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 	err := tx.QueryRow(ctx, `SELECT id FROM member WHERE phone = $1`, row.Phone).Scan(&memberID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		res.Refused = append(res.Refused, Problem{
-			Line: row.Line, Column: "PHONE NUMBER", Code: ReasonMemberNotFound, Hint: MaskPhone(row.Phone),
+			Line: row.Line, Column: headerPhone, Code: ReasonMemberNotFound, Hint: MaskPhone(row.Phone),
 		})
 		return nil
 	}
@@ -142,7 +144,7 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 		switch {
 		case amount == nil && !had:
 			// Nothing then, nothing now.
-		case amount == nil && had && prev.status == "voided":
+		case amount == nil && had && prev.status == statusVoided:
 			res.Unchanged++
 		case amount == nil && had:
 			if err := voidBackfill(ctx, tx, prev, res.RunID); err != nil {
@@ -154,7 +156,7 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 				return err
 			}
 			res.Created++
-		case prev.status == "voided":
+		case prev.status == statusVoided:
 			// A voided entry is final; a new amount for that month needs a person to look.
 			res.Warnings = append(res.Warnings, Problem{
 				Line: row.Line, Column: expectedHeader[colMonth+m], Code: WarningMonthVoided,
@@ -227,8 +229,8 @@ func voidBackfill(ctx context.Context, tx pgx.Tx, prev existingBackfill, runID i
 	); err != nil {
 		return fmt.Errorf("voiding backfill: %w", err)
 	}
-	return revise(ctx, tx, prev.id, "voided", "voided", runID, reasonRemovedFromSheet,
-		map[string]any{"status": []any{prev.status, "voided"}})
+	return revise(ctx, tx, prev.id, statusVoided, statusVoided, runID, reasonRemovedFromSheet,
+		map[string]any{"status": []any{prev.status, statusVoided}})
 }
 
 func revise(ctx context.Context, tx pgx.Tx, contributionID, kind, statusAfter string, runID int64, reason string, changes map[string]any) error {

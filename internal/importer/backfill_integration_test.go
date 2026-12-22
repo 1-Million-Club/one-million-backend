@@ -9,10 +9,10 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
 
-func intQuery(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int {
+func intQuery(t *testing.T, pool *pgxpool.Pool, sql string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(testCtx(t), sql, args...).Scan(&n); err != nil {
+	if err := pool.QueryRow(testCtx(t), sql).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", sql, err)
 	}
 	return n

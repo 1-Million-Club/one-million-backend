@@ -1,25 +1,19 @@
+version: "2"
 run:
-  timeout: 5m
   modules-download-mode: readonly
-
+output:
+  formats:
+    text:
+      path: stdout
 linters:
   enable:
-    - errcheck
-    - govet
-    - staticcheck
-    - unused
-    - gosimple
-    - ineffassign
-    - typecheck
     - bodyclose
-    - gosec
     - errname
     - errorlint
     - exhaustive
     - goconst
     - gocritic
-    - gofmt
-    - goimports
+    - gosec
     - misspell
     - noctx
     - prealloc
@@ -27,71 +21,85 @@ linters:
     - unconvert
     - unparam
     - whitespace
-
-linters-settings:
-  errcheck:
-    check-type-assertions: true
-    check-blank: true
-
-  govet:
-    enable-all: true
-    disable:
-      - fieldalignment
-
-  gosec:
-    excludes:
-      - G104 # unhandled errors — errcheck covers this
-
-  goconst:
-    min-len: 3
-    min-occurrences: 3
-
-  gocritic:
-    enabled-tags:
-      - diagnostic
-      - style
-      - performance
-    disabled-checks:
-      - hugeParam
-
-  revive:
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: false # `_ =` is how we mark an error we chose to ignore
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+    gocritic:
+      disabled-checks:
+        - hugeParam
+        - unnamedResult
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    gosec:
+      excludes:
+        - G104
+    govet:
+      disable:
+        - fieldalignment
+        - shadow # shadowing err is idiomatic Go
+      enable-all: true
+    revive:
+      rules:
+        - name: exported
+          arguments:
+            - checkPrivateReceivers
+        - name: unexported-return
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: increment-decrement
+        - name: var-naming
+        - name: package-comments
+          disabled: true
+        - name: range
+        - name: receiver-naming
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: unreachable-code
+  exclusions:
+    generated: lax
     rules:
-      - name: exported
-        arguments:
-          - "checkPrivateReceivers"
-      - name: unexported-return
-      - name: blank-imports
-      - name: context-as-argument
-      - name: context-keys-type
-      - name: error-return
-      - name: error-strings
-      - name: error-naming
-      - name: increment-decrement
-      - name: var-naming
-      - name: package-comments
-        disabled: true
-      - name: range
-      - name: receiver-naming
-      - name: indent-error-flow
-      - name: superfluous-else
-      - name: unreachable-code
-
-  goimports:
-    local-prefixes: github.com/1-Million-Club/one-million-backend
-
+      - linters:
+          - errcheck
+          - goconst
+          - gosec
+        path: _test\.go
+      # Method names come from operationIds in api/*.yaml (createUploadUrl).
+      - linters:
+          - revive
+        path: internal/api/
+        text: var-naming
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
 issues:
-  exclude-use-default: false
   max-issues-per-linter: 0
   max-same-issues: 0
-
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gosec
-        - goconst
-        - errcheck
-
-output:
-  formats:
-    - format: colored-line-number
-  sort-results: true
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/1-Million-Club/one-million-backend
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

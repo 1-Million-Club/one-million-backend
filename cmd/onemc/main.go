@@ -1,5 +1,6 @@
-// Command onemc runs operational tasks.
+// Command onemc runs the API and operational tasks.
 //
+//	onemc serve
 //	onemc migrate up|down|status|version
 //	onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
 //	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
@@ -14,22 +15,29 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/1-Million-Club/one-million-backend/internal/config"
 	"github.com/1-Million-Club/one-million-backend/internal/database"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
+	"github.com/1-Million-Club/one-million-backend/internal/server"
 )
 
 const usage = `usage:
+  onemc serve
   onemc migrate up|down|status|version
   onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
   onemc import backfill [--dry-run] [--year 2026] <sheet.csv>`
 
-func main() {
+func main() { os.Exit(realMain()) }
+
+// realMain returns the exit code, so deferred cleanup runs before os.Exit.
+func realMain() int {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -37,20 +45,24 @@ func main() {
 
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		slog.Error("onemc failed", "error", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) < 2 {
+	if len(args) == 0 || (args[0] != "serve" && len(args) < 2) {
 		return errors.New(usage)
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
 
 	switch args[0] {
+	case "serve":
+		return serve(ctx, cfg)
 	case "migrate":
 		if err := database.Migrate(ctx, cfg.DB.DSN(), args[1]); err != nil {
 			return err
@@ -149,7 +161,7 @@ func importBackfill(ctx context.Context, cfg *config.Config, args []string, out 
 }
 
 func loadSheet(path string) (*importer.Sheet, [32]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the operator names the file on the command line
 	if err != nil {
 		return nil, [32]byte{}, fmt.Errorf("reading sheet: %w", err)
 	}
@@ -204,4 +216,52 @@ func printProblems(out io.Writer, title string, problems []importer.Problem) {
 		fmt.Fprintf(tw, "  %d\t%s\t%s\t%s\n", p.Line, p.Column, p.Code, p.Hint)
 	}
 	_ = tw.Flush()
+}
+
+// serve runs the API until SIGINT or SIGTERM, then drains in-flight requests.
+func serve(ctx context.Context, cfg *config.Config) error {
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	handler, err := server.New(server.Deps{Logger: slog.Default(), DB: pool})
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.HTTP.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("api listening", "addr", cfg.HTTP.Addr, "env", cfg.Env)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("api server: %w", err)
+	case <-ctx.Done():
+	}
+
+	slog.Info("shutting down", "timeout", cfg.HTTP.ShutdownTimeout.String())
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutting down: %w", err)
+	}
+	slog.Info("stopped")
+	return nil
 }

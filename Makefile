@@ -1,4 +1,4 @@
-.PHONY: build test test-short lint fmt vet tidy check migrate-up migrate-down migrate-status docker-up docker-down docker-reset clean help api-gen api-lint api-check api-dart
+.PHONY: build test test-short lint fmt vet tidy check migrate-up migrate-down migrate-status docker-up docker-down run docker-api docker-reset clean help api-gen api-lint api-check api-dart
 
 # ─── Variables ────────────────────────────────────────────────────────────────
 
@@ -18,6 +18,9 @@ endif
 
 build: ## Build the onemc command
 	$(GO) build -ldflags "-s -w" -o $(BUILD_DIR)/$(CLI) ./cmd/onemc
+
+run: build ## Run the API locally (needs `make docker-up` and .env)
+	./$(BUILD_DIR)/$(CLI) serve
 
 # ─── API contract ─────────────────────────────────────────────────────────────
 
@@ -77,8 +80,11 @@ migrate-status: build ## Show which migrations have run
 docker-up: ## Start local Postgres 18
 	$(COMPOSE) up -d --wait
 
+docker-api: ## Build and run the API container next to Postgres
+	$(COMPOSE) --profile api up -d --build
+
 docker-down: ## Stop local services
-	$(COMPOSE) down
+	$(COMPOSE) --profile api down
 
 docker-reset: ## Stop services, delete volumes, start fresh
 	$(COMPOSE) down -v

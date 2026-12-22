@@ -1,0 +1,12 @@
+.git
+.github
+bin
+docs
+learning
+node_modules
+*.csv
+.env
+.env.*
+!.env.example
+AGENTS.md
+.DS_Store

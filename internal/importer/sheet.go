@@ -17,11 +17,17 @@ import (
 	"github.com/nyaruka/phonenumbers"
 )
 
+// Sheet header names, as shown in problem reports.
+const (
+	headerName  = "NAME"
+	headerPhone = "PHONE NUMBER"
+)
+
 // Expected header, left to right. Column E repeats the name for scanning.
 // Column C differs between versions of the sheet: EMAIL in one, the monthly
 // tier in the other (see ColumnC).
 var expectedHeader = []string{
-	"NAME", "PHONE NUMBER", "", "GROUP", "NAME",
+	headerName, headerPhone, "", "GROUP", headerName,
 	"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
 	"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
 }
@@ -129,7 +135,7 @@ func ReadSheet(r io.Reader) (*Sheet, error) {
 		}
 		if first, dup := seenPhone[row.Phone]; dup {
 			sheet.Refused = append(sheet.Refused, Problem{
-				Line: line, Column: "PHONE NUMBER", Code: ReasonDuplicatePhone,
+				Line: line, Column: headerPhone, Code: ReasonDuplicatePhone,
 				Hint: fmt.Sprintf("same phone as line %d", first),
 			})
 			continue
@@ -189,23 +195,23 @@ func parseRow(line int, rec []string, third ColumnC) (Row, *Problem, []Problem) 
 	row := Row{Line: line, Name: collapseSpaces(cell(colName)), Group: strings.ToUpper(cell(colGroup))}
 
 	if row.Name == "" {
-		return row, &Problem{Line: line, Column: "NAME", Code: ReasonMissingName}, nil
+		return row, &Problem{Line: line, Column: headerName, Code: ReasonMissingName}, nil
 	}
 
 	rawPhone := cell(colPhone)
 	if rawPhone == "" {
-		return row, &Problem{Line: line, Column: "PHONE NUMBER", Code: ReasonMissingPhone}, nil
+		return row, &Problem{Line: line, Column: headerPhone, Code: ReasonMissingPhone}, nil
 	}
 	phone, region, ok := NormalizePhone(rawPhone)
 	if !ok {
-		return row, &Problem{Line: line, Column: "PHONE NUMBER", Code: ReasonInvalidPhone, Hint: MaskPhone(rawPhone)}, nil
+		return row, &Problem{Line: line, Column: headerPhone, Code: ReasonInvalidPhone, Hint: MaskPhone(rawPhone)}, nil
 	}
 	row.Phone = phone
 
 	var warnings []Problem
 	if region != "" {
 		warnings = append(warnings, Problem{
-			Line: line, Column: "PHONE NUMBER", Code: WarningCountryAssumed,
+			Line: line, Column: headerPhone, Code: WarningCountryAssumed,
 			Hint: "read as a " + region + " number; the sheet is missing the +",
 		})
 	}
