@@ -200,7 +200,7 @@ Recorded, pending and approved count toward the member's own numbers. Approved c
 
 ## API
 
-The contract is `openapi.yaml` (area 2). This is the starting list.
+The contract is `api/app.yaml` for the mobile app and `api/admin.yaml` for the review web (area 2, see `api/README.md`). The specs are the source of truth; this table is the overview. Actions are nouns there: `/withdrawals`, `/resubmissions`, `/approvals`, `/rejections`, `/voids`.
 
 **App (`/api/v1`, member token)**
 
@@ -219,8 +219,8 @@ The contract is `openapi.yaml` (area 2). This is the starting list.
 | `PATCH /contributions/{id}` | Edit a recorded entry |
 | `POST /contributions/{id}/evidence` | Attach proof to a recorded entry, which sends it to review |
 | `GET /contributions`, `GET /contributions/{id}` | Own history, filtered by `from`, `to`, `type`, `status`, sorted by `sort`; one entry with status, reason and leaderboard impact |
-| `POST /contributions/{id}/resubmit` | After rejection: new fields and/or new evidence |
-| `POST /contributions/{id}/withdraw` | Takes it out of every count |
+| `POST /contributions/{id}/resubmissions` | After rejection: new fields and/or new evidence |
+| `POST /contributions/{id}/withdrawals` | Takes it out of every count |
 | `GET /evidence/{id}/view-url` | 5-minute link to own file |
 | `GET /leaderboard?month=` | Own cohort by monthly pace: rank, movement, medal, `displayName`, `avatarSeed`, live or locked. No amounts |
 | `GET /institutions` | Suggestions |
@@ -235,9 +235,9 @@ The contract is `openapi.yaml` (area 2). This is the starting list.
 | `POST /auth/google-sessions` | Exchanges a Google ID token for an admin token if the email is on the allow-list |
 | `GET /review-queue` | Pending contributions (never recorded ones), oldest first, with fields, type, duplicate flags and member name |
 | `GET /evidence/{id}/view-url` | 5-minute link, audited |
-| `POST /contributions/{id}/approve` | Optional typo fix with a reason, then approve |
-| `POST /contributions/{id}/reject` | Reason from the list, optional note |
-| `POST /contributions/{id}/void` | Reason required |
+| `POST /contributions/{id}/approvals` | Optional typo fix with a reason, then approve |
+| `POST /contributions/{id}/rejections` | Reason from the list, optional note |
+| `POST /contributions/{id}/voids` | Reason required |
 | `GET /members/{id}`, `PATCH /members/{id}` | Support fixes, such as a phone change or sorting out a disputed claim |
 
 Rules carried over from the Harvest API style guide: `/v1` prefix, camelCase JSON, one error body `{ code, traceId, details? }`, cursor paging, `Idempotency-Key` on creates, money never as a float, `Cache-Control: no-store` on authenticated responses.

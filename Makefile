@@ -1,4 +1,4 @@
-.PHONY: build test test-short lint fmt vet tidy check migrate-up migrate-down migrate-status docker-up docker-down docker-reset clean help
+.PHONY: build test test-short lint fmt vet tidy check migrate-up migrate-down migrate-status docker-up docker-down docker-reset clean help api-gen api-lint api-check api-dart
 
 # ─── Variables ────────────────────────────────────────────────────────────────
 
@@ -18,6 +18,25 @@ endif
 
 build: ## Build the onemc command
 	$(GO) build -ldflags "-s -w" -o $(BUILD_DIR)/$(CLI) ./cmd/onemc
+
+# ─── API contract ─────────────────────────────────────────────────────────────
+
+DART_OUT ?= ../onemc_api_dart
+
+api-gen: ## Regenerate Go server code from api/*.yaml
+	$(GO) tool oapi-codegen -config api/app.cfg.yaml api/app.yaml
+	$(GO) tool oapi-codegen -config api/admin.cfg.yaml api/admin.yaml
+
+api-lint: ## Lint the OpenAPI specs
+	npx --yes @redocly/cli@latest lint api/app.yaml api/admin.yaml
+
+api-check: api-gen ## Fail if generated code is out of date with the specs
+	git diff --exit-code -- internal/api
+
+api-dart: ## Generate the Dart client into DART_OUT (needs Java)
+	npx --yes @openapitools/openapi-generator-cli@latest generate -i api/app.yaml -g dart-dio \
+	  -o $(DART_OUT) --additional-properties=pubName=onemc_api
+	cd $(DART_OUT) && dart pub get && dart run build_runner build --delete-conflicting-outputs
 
 # ─── Code Quality ─────────────────────────────────────────────────────────────
 
@@ -71,6 +90,6 @@ clean: ## Remove build artifacts
 	rm -rf $(BUILD_DIR) coverage.out coverage.html
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help

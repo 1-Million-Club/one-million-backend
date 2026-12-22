@@ -1,0 +1,430 @@
+openapi: 3.0.3
+info:
+  title: 1MC admin API
+  version: 0.1.0
+  description: |
+    The API behind the small review web for V1: Google sign-in and the review
+    queue. Reporting lives in Metabase, not here. Only Jesse edits this file.
+
+    Same conventions as the app API: money in pesewas, camelCase JSON, one
+    error body, cursor paging.
+
+    Sessions are a cookie (`onemc_admin`, HttpOnly, Secure, SameSite=Strict):
+    30 minutes idle, 8 hours at most, and revoked if the IP or browser changes.
+    Every request that changes something must send `Content-Type:
+    application/json`, which a cross-site form can't.
+servers:
+  - url: https://api.1mc.app/admin/v1
+    description: Production (host to be confirmed)
+  - url: http://localhost:8080/admin/v1
+    description: Local
+security:
+  - adminSession: []
+tags:
+  - name: auth
+  - name: review
+  - name: evidence
+
+paths:
+  /auth/google-sessions:
+    post:
+      tags: [auth]
+      operationId: createGoogleSession
+      summary: Sign in with a Google ID token
+      description: |
+        Verifies the token with Google and matches the account against the
+        reviewer list. Sets the session cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoogleSessionInput' }
+      responses:
+        '200':
+          description: Signed in
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Admin' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /auth/sign-outs:
+    post:
+      tags: [auth]
+      operationId: signOut
+      summary: End this session
+      responses:
+        '204': { description: Signed out }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me:
+    get:
+      tags: [auth]
+      operationId: getAdminMe
+      summary: The signed-in reviewer
+      responses:
+        '200':
+          description: Reviewer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Admin' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /review-queue:
+    get:
+      tags: [review]
+      operationId: listReviewQueue
+      summary: Contributions waiting for review, oldest first
+      description: Only entries with proof. Recorded entries never appear here.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /review-queue/{contributionId}:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    get:
+      tags: [review]
+      operationId: getReviewItem
+      summary: One item, with its earlier rounds
+      responses:
+        '200':
+          description: The item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewItem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /evidence/{evidenceId}/view-url:
+    parameters:
+      - name: evidenceId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [evidence]
+      operationId: getAdminEvidenceViewUrl
+      summary: A 5-minute link to a proof file
+      description: Every call is written to the audit log.
+      responses:
+        '200':
+          description: View link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ViewUrl' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /contributions/{contributionId}/approvals:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [review]
+      operationId: approveContribution
+      summary: Approve, optionally fixing an obvious typo first
+      description: The fix is logged and shown to the member.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalInput' }
+      responses:
+        '200':
+          description: Approved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /contributions/{contributionId}/rejections:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [review]
+      operationId: rejectContribution
+      summary: Reject with a reason
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RejectionInput' }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /contributions/{contributionId}/voids:
+    parameters:
+      - $ref: '#/components/parameters/ContributionId'
+    post:
+      tags: [review]
+      operationId: voidContribution
+      summary: Void any contribution, with a reason
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoidInput' }
+      responses:
+        '200':
+          description: Voided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Decision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+components:
+  securitySchemes:
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: onemc_admin
+
+  parameters:
+    ContributionId:
+      name: contributionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  responses:
+    BadRequest:
+      description: Invalid request (`validation_failed`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Unauthorized:
+      description: No session, or it expired (`unauthorized`, `session_expired`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Forbidden:
+      description: Google account isn't on the reviewer list (`not_a_reviewer`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    NotFound:
+      description: Not found (`not_found`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+    Conflict:
+      description: Someone already decided it, or the state doesn't allow this (`invalid_state`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code: { type: string, example: invalid_state }
+        message: { type: string }
+        traceId: { type: string }
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+
+    Money:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: { type: integer, format: int64, example: 15000 }
+        currency:
+          type: string
+          enum: [GHS]
+
+    GoogleSessionInput:
+      type: object
+      required: [idToken]
+      properties:
+        idToken: { type: string }
+
+    Admin:
+      type: object
+      required: [id, email, name, role]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role:
+          type: string
+          enum: [reviewer]
+
+    ViewUrl:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url: { type: string, format: uri }
+        expiresAt: { type: string, format: date-time }
+
+    ReviewPage:
+      type: object
+      required: [items, totalWaiting]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReviewItem' }
+        totalWaiting: { type: integer }
+        nextCursor: { type: string }
+
+    ReviewItem:
+      type: object
+      required: [contributionId, round, submittedAt, member, type, amount, contributionDate, evidence, duplicateFlags]
+      properties:
+        contributionId: { type: string, format: uuid }
+        round:
+          type: integer
+          description: 1 for a first submission, 2 or more after resubmits
+        submittedAt: { type: string, format: date-time }
+        member: { $ref: '#/components/schemas/ReviewMember' }
+        type:
+          type: string
+          enum: [savings, investment]
+        amount: { $ref: '#/components/schemas/Money' }
+        contributionDate: { type: string, format: date }
+        institution: { type: string }
+        reference: { type: string }
+        note: { type: string }
+        deviceOcrText:
+          type: string
+          description: What the member's phone read from the proof
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceSummary' }
+        duplicateFlags:
+          type: array
+          items: { $ref: '#/components/schemas/DuplicateFlag' }
+        previousRounds:
+          type: array
+          description: Only on `getReviewItem`
+          items: { $ref: '#/components/schemas/PastRound' }
+
+    ReviewMember:
+      type: object
+      required: [memberCode, name]
+      properties:
+        memberCode: { type: string, example: 1MC-00042 }
+        name: { type: string }
+        intakeLabel: { type: string }
+
+    EvidenceSummary:
+      type: object
+      required: [id, mimeType, sizeBytes]
+      properties:
+        id: { type: string, format: uuid }
+        mimeType: { type: string }
+        sizeBytes: { type: integer }
+
+    DuplicateFlag:
+      type: object
+      required: [matchKind, resemblesContributionId, resemblesStatus, resemblesAmount, resemblesDate]
+      properties:
+        matchKind:
+          type: string
+          enum: [same_amount_near_date, same_reference]
+        resemblesContributionId: { type: string, format: uuid }
+        resemblesStatus: { type: string }
+        resemblesAmount: { $ref: '#/components/schemas/Money' }
+        resemblesDate: { type: string, format: date }
+
+    PastRound:
+      type: object
+      required: [round, submittedAt, decision]
+      properties:
+        round: { type: integer }
+        submittedAt: { type: string, format: date-time }
+        decision:
+          type: string
+          enum: [approved, rejected, withdrawn]
+        reasonCode: { type: string }
+        note: { type: string }
+        decidedBy: { type: string }
+        decidedAt: { type: string, format: date-time }
+
+    ApprovalInput:
+      type: object
+      properties:
+        correction:
+          $ref: '#/components/schemas/Correction'
+
+    Correction:
+      type: object
+      required: [reason]
+      description: Fix an obvious typo. At least one field besides `reason`
+      minProperties: 2
+      properties:
+        amount: { $ref: '#/components/schemas/Money' }
+        contributionDate: { type: string, format: date }
+        institution: { type: string, maxLength: 120 }
+        reference: { type: string, maxLength: 120 }
+        reason: { type: string, minLength: 3, maxLength: 300 }
+
+    RejectionInput:
+      type: object
+      required: [reasonCode]
+      properties:
+        reasonCode:
+          type: string
+          enum: [unreadable, amount_mismatch, date_mismatch, duplicate, not_a_contribution]
+        note:
+          type: string
+          maxLength: 500
+          description: Shown to the member
+
+    VoidInput:
+      type: object
+      required: [reasonCode, note]
+      properties:
+        reasonCode:
+          type: string
+          enum: [duplicate, entered_in_error, fraud_suspected, member_request, other]
+        note: { type: string, minLength: 3, maxLength: 500 }
+
+    Decision:
+      type: object
+      required: [contributionId, status, decidedAt]
+      properties:
+        contributionId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [approved, rejected, voided]
+        decidedAt: { type: string, format: date-time }
