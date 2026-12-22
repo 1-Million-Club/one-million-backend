@@ -2,12 +2,12 @@
 type: Schema reference
 title: 5. Table-level schema
 status: draft
-updated: 2026-12-03
+updated: 2026-12-22
 ---
 
 # 5. Table-level schema
 
-Every V1 table in one place, built from DB-1 to DB-25. Area 1's migrations are written from this file. If this file and a decision file disagree, the decision file wins and this one gets fixed.
+Every V1 table in one place, built from DB-1 to DB-39. Area 1's migrations are written from this file. If this file and a decision file disagree, the decision file wins and this one gets fixed.
 
 The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mermaid.live, or open the raw [schema.mmd](schema.mmd)).
 
@@ -16,7 +16,7 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 - **Write rule:** **[I]** insert-only, **[F]** forward-only, **[M]** maintained with an audit row (DB-1). **exp** means a daily job deletes old rows.
 - **P** in the last column marks a personal column (DB-5). The erasure function clears or replaces these; the reporting views never expose them.
 - Every foreign key is `ON DELETE RESTRICT`. Every `uuid` id defaults to `uuidv7()`. Every `bigint` id is `generated always as identity`.
-- Money is `bigint` pesewas (`*_minor`) with `currency_code char(3)`. Events are `timestamptz` (UTC). The investment date is `date`.
+- Money is `bigint` pesewas (`*_minor`) with `currency_code char(3)`. Events are `timestamptz` (UTC). The contribution date is `date`.
 - **Actor** means the three DB-2 columns: `actor_kind`, `by_member_id`, `by_admin_id`, with the `CHECK`. A prefix (for example `ended_`) is added where a table has more than one actor.
 - **Reason** means `reason_code`, `reason_label`, `reason_note` (note is personal).
 
@@ -25,7 +25,7 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 | Login | Can |
 |---|---|
 | `onemc_owner` | Owns every table. Runs goose migrations. Owns the erasure function |
-| `onemc_app` | `SELECT, INSERT` on every table; `UPDATE` on [F] and [M] tables, column-limited where triggers allow; `DELETE` only on **exp** tables and `device_token`. Never `DELETE` on investments, revisions, reviews or audit |
+| `onemc_app` | `SELECT, INSERT` on every table; `UPDATE` on [F] and [M] tables, column-limited where triggers allow; `DELETE` only on **exp** tables and `device_token`. Never `DELETE` on contributions, revisions, reviews or audit |
 | `onemc_metabase` | `SELECT` on `reporting.*` only |
 | `onemc_metabase_named` | `SELECT` on `reporting_named.*` only |
 
@@ -54,7 +54,8 @@ The diagram is in [05-schema-erd.md](05-schema-erd.md) (paste the block into mer
 | `show_real_name` | `boolean` | not null, default false | |
 | `intake_year` | `smallint` | not null | |
 | `intake_label` | `text` | "Cohort 1" / "Cohort 2", reporting only (DB-27) | |
-| `target_year` | `smallint` | null until first set | |
+| `target_month` | `date` | 1st of the month, null until first set (DB-31) | |
+| `avatar_seed` | `text` | not null, random default (DB-35) | |
 | `tier_label` | `text` | from the sheet, Metabase only | |
 | `group_label` | `text` | from the sheet, Metabase only | |
 | `created_by_import_run_id` | `bigint` | FK `import_run` | |
@@ -80,20 +81,20 @@ Indexes: `(email) where email is not null` — support lookups and the shared-em
 
 Unique `(member_id, cohort_id)`. `active` → `ended` only. Index: `(cohort_id) where status = 'active'` — active members this year (leaderboard, nudge).
 
-### `target_year_change` [I]
+### `target_change` [I]
 
 | Column | Type | Constraints | |
 |---|---|---|---|
 | `id` | `bigint` | PK | |
 | `member_id` | `uuid` | FK `member`, not null | |
 | `kind` | `text` | `CHECK (kind in ('first_set', 'change', 'admin_correction'))` | |
-| `old_year` | `smallint` | null on first set | |
-| `new_year` | `smallint` | not null | |
+| `old_month` | `date` | null on first set | |
+| `new_month` | `date` | not null, 1st of the month | |
 | `change_year` | `smallint` | not null, the calendar year of the change | |
 | actor | | DB-2 | |
 | `changed_at` | `timestamptz` | not null | |
 
-`CHECK (new_year between change_year and change_year + 30)`. Index: `unique (member_id, change_year) where kind = 'change' and actor_kind = 'member'` — once a year.
+The app refuses a past month or one more than 30 years out. Index: `unique (member_id, change_year) where kind = 'change' and actor_kind = 'member'` — once a year.
 
 ### `otp_request` [I, exp 30 days]
 
@@ -130,12 +131,13 @@ Indexes: `(phone, created_at desc) where consumed_at is null` — open code at v
 |---|---|---|---|
 | `id` | `bigint` | PK | |
 | `member_id` | `uuid` | FK `member`, not null | |
+| `kind` | `text` | not null, default `'member'`, `CHECK (kind in ('claim', 'member'))` (DB-36) | |
 | `device_label` | `text` | | P |
 | `created_at` | `timestamptz` | not null | |
-| `expires_at` | `timestamptz` | not null, `created_at + 5 days`, never moves | |
+| `expires_at` | `timestamptz` | not null, never moves. `created_at + 5 days`, or 15 minutes for `claim` | |
 | `last_used_at` | `timestamptz` | | |
 | `revoked_at` | `timestamptz` | set once | |
-| `revoke_reason` | `text` | `CHECK (revoke_reason in ('logout', 'token_reuse', 'phone_changed', 'admin', 'erased'))` | |
+| `revoke_reason` | `text` | `CHECK (revoke_reason in ('logout', 'token_reuse', 'phone_changed', 'admin', 'erased', 'claim_confirmed', 'claim_disputed'))` | |
 
 Index: `(member_id) where revoked_at is null` — revoke all.
 
@@ -183,7 +185,7 @@ Indexes: `unique (token_hash)` — refresh. `(session_id)` — revoke and cleanu
 
 Indexes: `unique (token_hash)` — every request. `(admin_user_id) where revoked_at is null` — revoke on deactivation.
 
-## 2. Investments
+## 2. Contributions
 
 ### `evidence` [F]
 
@@ -202,7 +204,7 @@ Indexes: `unique (token_hash)` — every request. `(admin_user_id) where revoked
 
 Unique `(id, member_id)` — composite FK target. Indexes: `unique (member_id, sha256)` — duplicate-file refusal. `(uploaded_at) where deleted_at is null` — unlinked uploads after 7 days.
 
-### `investment` [F]
+### `contribution` [F]
 
 | Column | Type | Constraints | |
 |---|---|---|---|
@@ -210,11 +212,12 @@ Unique `(id, member_id)` — composite FK target. Indexes: `unique (member_id, s
 | `member_id` | `uuid` | FK `member`, not null | |
 | `amount_minor` | `bigint` | not null, `CHECK (amount_minor > 0)` | |
 | `currency_code` | `char(3)` | not null, `CHECK (currency_code = 'GHS')` | |
-| `investment_date` | `date` | not null, `CHECK (investment_date >= '2020-01-01')` | |
+| `type` | `text` | not null, `CHECK (type in ('savings', 'investment', 'unspecified'))` (DB-29) | |
+| `contribution_date` | `date` | not null, `CHECK (contribution_date >= '2020-01-01')` | |
 | `institution` | `text` | | |
 | `reference` | `text` | | P |
 | `note` | `text` | | P |
-| `status` | `text` | `CHECK (status in ('pending', 'approved', 'rejected', 'withdrawn', 'voided'))` | |
+| `status` | `text` | `CHECK (status in ('recorded', 'pending', 'approved', 'rejected', 'withdrawn', 'voided'))` (DB-30) | |
 | `source` | `text` | `CHECK (source in ('app', 'backfill'))` | |
 | `import_run_id` | `bigint` | FK `import_run` | |
 | `backfill_month` | `date` | 1st of the month | |
@@ -223,50 +226,50 @@ Unique `(id, member_id)` — composite FK target. Indexes: `unique (member_id, s
 | `void_` reason | | | P (note) |
 | `delete_after` | `date` | set at a final or waiting state (DB-17) | |
 
-`CHECK ((source = 'backfill') = (import_run_id is not null))`. `CHECK ((source = 'backfill') = (backfill_month is not null))`. Status moves by trigger (DB-15). Unique `(id, member_id)` — composite FK target.
+`CHECK (type <> 'unspecified' or source = 'backfill')`. `CHECK ((source = 'backfill') = (import_run_id is not null))`. `CHECK ((source = 'backfill') = (backfill_month is not null))`. Status moves by trigger (DB-15). Unique `(id, member_id)` — composite FK target.
 
 Indexes:
-- `(member_id, investment_date desc, id desc)` — history paging, dashboard monthly sums.
-- `(member_id) where status in ('pending', 'approved')` — streak and nudge checks.
-- `(member_id, amount_minor, investment_date)` — duplicate match by amount and date.
+- `(member_id, contribution_date desc, id desc)` — history paging, dashboard monthly sums.
+- `(member_id) where status in ('recorded', 'pending', 'approved')` — streak and nudge checks.
+- `(member_id, amount_minor, contribution_date)` — duplicate match by amount and date.
 - `(member_id, lower(replace(reference, ' ', ''))) where reference is not null` — duplicate match by reference.
 - `unique (member_id, backfill_month) where backfill_month is not null` — backfill re-run match.
 - `(delete_after) where delete_after is not null` — retention job.
 
-### `investment_evidence_link` [F]
+### `contribution_evidence_link` [F]
 
 | Column | Type | Constraints | |
 |---|---|---|---|
-| `investment_id` | `uuid` | PK part | |
+| `contribution_id` | `uuid` | PK part | |
 | `evidence_id` | `uuid` | PK part | |
 | `member_id` | `uuid` | not null | |
 | `attached_at` | `timestamptz` | not null | |
 | `is_current` | `boolean` | not null, true → false only | |
 | actor | | DB-2 | |
 
-FKs `(investment_id, member_id)` → `investment (id, member_id)` and `(evidence_id, member_id)` → `evidence (id, member_id)`, so links can't cross members. Index: `(evidence_id)` — retention, duplicate view.
+FKs `(contribution_id, member_id)` → `contribution (id, member_id)` and `(evidence_id, member_id)` → `evidence (id, member_id)`, so links can't cross members. Index: `(evidence_id)` — retention, duplicate view.
 
 ### `review` [F]
 
 | Column | Type | Constraints | |
 |---|---|---|---|
 | `id` | `bigint` | PK | |
-| `investment_id` | `uuid` | FK `investment`, not null | |
+| `contribution_id` | `uuid` | FK `contribution`, not null | |
 | `round` | `smallint` | not null | |
 | `submitted_at` | `timestamptz` | not null | |
 | `submitted_amount_minor` | `bigint` | not null | |
 | `submitted_currency_code` | `char(3)` | not null | |
-| `submitted_investment_date` | `date` | not null | |
+| `submitted_contribution_date` | `date` | not null | |
 | `submitted_institution` | `text` | | |
 | `submitted_reference` | `text` | | P |
 | `decision` | `text` | `CHECK (decision in ('approved', 'rejected'))` | |
 | `decided_at` | `timestamptz` | | |
 | `decided_by_admin_id` | `uuid` | FK `admin_user` | |
-| reason | | `reason_code in ('unreadable', 'amount_mismatch', 'date_mismatch', 'duplicate', 'not_an_investment')` | P (note) |
+| reason | | `reason_code in ('unreadable', 'amount_mismatch', 'date_mismatch', 'duplicate', 'not_a_contribution')` | P (note) |
 | `corrected_fields` | `jsonb` | typo fix on approval | |
 | `closed_by_withdrawal_at` | `timestamptz` | | |
 
-`CHECK ((decision = 'rejected') = (reason_code is not null))`. Decision columns fill once. Indexes: `unique (investment_id, round)`; `unique (investment_id) where decided_at is null and closed_by_withdrawal_at is null` — one open round; `(submitted_at) where decided_at is null and closed_by_withdrawal_at is null` — the queue; `(decided_by_admin_id, decided_at)` — reviewer reports.
+`CHECK ((decision = 'rejected') = (reason_code is not null))`. Decision columns fill once. Indexes: `unique (contribution_id, round)`; `unique (contribution_id) where decided_at is null and closed_by_withdrawal_at is null` — one open round; `(submitted_at) where decided_at is null and closed_by_withdrawal_at is null` — the queue; `(decided_by_admin_id, decided_at)` — reviewer reports.
 
 ### `duplicate_flag` [I]
 
@@ -274,21 +277,21 @@ FKs `(investment_id, member_id)` → `investment (id, member_id)` and `(evidence
 |---|---|---|---|
 | `id` | `bigint` | PK | |
 | `review_id` | `bigint` | FK `review`, not null | |
-| `investment_id` | `uuid` | FK `investment`, not null | |
-| `resembles_investment_id` | `uuid` | FK `investment`, not null | |
+| `contribution_id` | `uuid` | FK `contribution`, not null | |
+| `resembles_contribution_id` | `uuid` | FK `contribution`, not null | |
 | `match_kind` | `text` | `CHECK (match_kind in ('same_amount_near_date', 'same_reference'))` | |
 | `created_at` | `timestamptz` | not null | |
 
 Index: `(review_id)` — flags for the round on screen.
 
-### `investment_revision` [I]
+### `contribution_revision` [I]
 
 | Column | Type | Constraints | |
 |---|---|---|---|
 | `id` | `bigint` | PK | |
-| `investment_id` | `uuid` | FK `investment`, not null | |
-| `kind` | `text` | `CHECK (kind in ('submitted', 'resubmitted', 'approved', 'rejected', 'withdrawn', 'voided', 'typo_fixed', 'backfilled'))` | |
-| `status_after` | `text` | same list as `investment.status` | |
+| `contribution_id` | `uuid` | FK `contribution`, not null | |
+| `kind` | `text` | `CHECK (kind in ('recorded', 'edited', 'proof_attached', 'submitted', 'resubmitted', 'approved', 'rejected', 'withdrawn', 'voided', 'typo_fixed', 'backfilled'))` | |
+| `status_after` | `text` | same list as `contribution.status` | |
 | `review_id` | `bigint` | FK `review` | |
 | `import_run_id` | `bigint` | FK `import_run` | |
 | `changes` | `jsonb` | not null, `{ "field": [before, after] }` | P (`reference`, `note` keys) |
@@ -296,7 +299,7 @@ Index: `(review_id)` — flags for the round on screen.
 | reason | | | P (note) |
 | `created_at` | `timestamptz` | not null | |
 
-Indexes: `(investment_id, created_at)` — one entry's history. `brin (created_at)` — activity over time.
+Indexes: `(contribution_id, created_at)` — one entry's history. `brin (created_at)` — activity over time.
 
 ### `member_progress` [M]
 
@@ -305,14 +308,29 @@ Indexes: `(investment_id, created_at)` — one entry's history. `brin (created_a
 | `id` | `bigint` | PK | |
 | `member_id` | `uuid` | FK `member`, not null | |
 | `year` | `smallint` | not null | |
-| `share_minor` | `bigint` | not null, `CHECK (share_minor >= 0)`, never recomputed | |
+| `monthly_share_minor` | `bigint` | not null, `CHECK (monthly_share_minor >= 0)`, never recomputed (DB-32) | |
 | `share_basis_minor` | `bigint` | not null | |
-| `target_year_used` | `smallint` | not null | |
+| `target_month_used` | `date` | not null | |
 | `approved_total_minor` | `bigint` | not null, default 0 | |
 | `reached_at` | `timestamptz` | | |
 | `updated_at` | `timestamptz` | not null | |
 
-Unique `(member_id, year)` — updates and the dashboard. Index: `(year)` — this year's leaderboard.
+Unique `(member_id, year)` — updates and the dashboard. Index: `(year)` — the live leaderboard.
+
+### `leaderboard_result` [I]
+
+| Column | Type | Constraints | |
+|---|---|---|---|
+| `id` | `bigint` | PK | |
+| `cohort_id` | `uuid` | FK `cohort`, not null | |
+| `month` | `date` | not null, 1st of the month | |
+| `member_id` | `uuid` | FK `member`, not null | |
+| `rank` | `integer` | not null | |
+| `pace_bp` | `integer` | not null, basis points | |
+| `medal` | `text` | `CHECK (medal in ('gold', 'silver', 'bronze'))` | |
+| `locked_at` | `timestamptz` | not null | |
+
+Unique `(month, member_id)`. Indexes: `(cohort_id, month, rank)` — a locked board. `(member_id, month desc)` — my last result and rank movement. Written by the job on the 5th (DB-33).
 
 ## 3. Imports and shared
 
@@ -380,8 +398,9 @@ Indexes: `unique (actor_kind, coalesce(by_member_id, by_admin_id), route, key)`;
 |---|---|---|---|
 | `id` | `uuid` | PK | |
 | `member_id` | `uuid` | FK `member`, not null | |
-| `type` | `text` | `CHECK (type in ('investment_approved', 'investment_rejected', 'monthly_nudge'))` | |
-| `investment_id` | `uuid` | FK `investment` | |
+| `type` | `text` | `CHECK (type in ('contribution_approved', 'contribution_rejected', 'monthly_nudge', 'leaderboard_final'))` | |
+| `leaderboard_month` | `date` | set only for `leaderboard_final` (DB-37) | |
+| `contribution_id` | `uuid` | FK `contribution` | |
 | `title` | `text` | not null | |
 | `body` | `text` | not null | P |
 | `created_at` | `timestamptz` | not null | |
@@ -408,11 +427,42 @@ Indexes: `unique (token)`; `(member_id)`; `(session_id)`. Rows are deleted when 
 | Column | Type | Constraints | |
 |---|---|---|---|
 | `member_id` | `uuid` | PK part, FK `member` | |
-| `type` | `text` | PK part, `CHECK (type in ('monthly_nudge'))` | |
+| `type` | `text` | PK part, `CHECK (type in ('monthly_nudge', 'leaderboard_final'))` | |
 | `enabled` | `boolean` | not null | |
 | `updated_at` | `timestamptz` | not null | |
 
 A missing row means on.
+
+### `learn_item` [M]
+
+| Column | Type | Constraints | |
+|---|---|---|---|
+| `id` | `uuid` | PK | |
+| `category` | `text` | not null | |
+| `title` | `text` | not null | |
+| `presenter` | `text` | | |
+| `description` | `text` | | |
+| `youtube_id` | `text` | not null | |
+| `duration_seconds` | `integer` | not null, `> 0` | |
+| `cohort_id` | `uuid` | FK `cohort`; null means every active member | |
+| `position` | `integer` | not null | |
+| `published_at` | `timestamptz` | null means hidden | |
+
+Index: `(category, position) where published_at is not null` — the Learn screen.
+
+### `learn_material` [M]
+
+| Column | Type | Constraints | |
+|---|---|---|---|
+| `id` | `uuid` | PK | |
+| `learn_item_id` | `uuid` | FK `learn_item`, not null | |
+| `title` | `text` | not null | |
+| `kind` | `text` | `CHECK (kind in ('link', 'file'))` | |
+| `url` | `text` | links only | |
+| `object_key` | `text` | files in R2 only | |
+| `position` | `integer` | not null | |
+
+`CHECK ((kind = 'link') = (url is not null))`. Index: `(learn_item_id, position)`.
 
 ### River's tables
 
@@ -428,22 +478,27 @@ River creates and migrates its own tables (`river_job`, `river_leader`, `river_q
 |---|---|
 | One member per phone | `member (phone)` unique |
 | One username per person, any case | `member (lower(username))` unique |
-| Target year changed by the member at most once a year | Partial unique index on `target_year_change` |
+| Target month changed by the member at most once a year | Partial unique index on `target_change` |
 | One membership per member per year | `membership_period (member_id, cohort_id)` unique |
 | Same file never uploaded twice by a member | `evidence (member_id, sha256)` unique |
-| A file proves only its owner's investments | Composite FKs on `investment_evidence_link` |
-| One open review round per investment | Partial unique index on `review` |
+| A file proves only its owner's contributions | Composite FKs on `contribution_evidence_link` |
+| One open review round per contribution | Partial unique index on `review` |
 | A rejection always has a reason | `CHECK` on `review` |
-| Only allowed status moves | Trigger on `investment` |
-| One backfill entry per member per month | Partial unique index on `investment` |
-| History can't be rewritten | Insert-only triggers on `investment_revision`, `duplicate_flag`, `target_year_change`, `audit_event`, `otp_request`, `import_row_error` (erasure function excepted) |
+| Only allowed status moves | Trigger on `contribution` |
+| Only backfill may leave the type unspecified | `CHECK` on `contribution` |
+| One locked result per member per month | `leaderboard_result (month, member_id)` unique |
+| One backfill entry per member per month | Partial unique index on `contribution` |
+| History can't be rewritten | Insert-only triggers on `contribution_revision`, `duplicate_flag`, `target_change`, `leaderboard_result`, `audit_event`, `otp_request`, `import_row_error` (erasure function excepted) |
 | A repeated create never runs twice | `idempotency_record` unique key |
 | Metabase can't see tables or names it shouldn't | Separate logins per reporting schema |
 
 ## Transaction rules
 
 - One request, one transaction. No outside call (R2, Zend, FCM, Google) while a transaction is open.
-- Submit: idempotency record, `investment`, links, `review` round 1, `duplicate_flag` rows, `investment_revision`.
-- Decision: `review` closed, `investment` status, `investment_revision`, `member_progress`, `notification`, River job.
-- Withdraw / void: `investment` status, open `review` closed, `investment_revision`, `member_progress` if it was approved, `delete_after`.
-- Backfill row: `investment` (or its update), `investment_revision`, `member_progress`.
+- Record (no file): idempotency record, `contribution` as `recorded`, `contribution_revision`.
+- Submit with a file, or attach a file to a recorded entry: idempotency record, `contribution`, links, `review` round 1, `duplicate_flag` rows, `contribution_revision`.
+- Decision: `review` closed, `contribution` status, `contribution_revision`, `member_progress`, `notification`, River job.
+- Withdraw / void: `contribution` status, open `review` closed, `contribution_revision`, `member_progress` if it was approved, `delete_after`.
+- Claim confirm: `member.claimed_at`, claim session ended, member session and refresh token created. Dispute: claim session ended, `audit_event`.
+- Month lock (5th): `leaderboard_result` rows and `leaderboard_final` notifications, River jobs to send.
+- Backfill row: `contribution` (or its update), `contribution_revision`, `member_progress`.

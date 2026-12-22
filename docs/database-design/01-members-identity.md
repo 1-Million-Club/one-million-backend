@@ -2,7 +2,7 @@
 type: Design workshop
 title: 1. Members and identity
 status: in progress
-updated: 2026-12-03
+updated: 2026-12-22
 ---
 
 # 1. Members and identity
@@ -28,6 +28,8 @@ Members, cohorts, membership by year, OTP, tokens and admins.
 - One row per member per year: `unique (member_id, cohort_id)`. Write rule **[F]**: `active` can move to `ended`, never back.
 
 ## DB-8. Target year
+
+> Changed by DB-31: the member now picks a target month (`member.target_month`), and the log is `target_change`. The once-a-year rule and the "applies next January" rule stay.
 
 - `member.target_year` (`smallint`, nullable until first set) holds the current value.
 - `target_year_change` **[I]**: `id bigint`, member, `kind` (`first_set` / `change` / `admin_correction`), old year, new year, `change_year` (the calendar year it happened, Accra), actor (DB-2), `changed_at`.
@@ -127,6 +129,8 @@ Limits are counted from a request log, not from counters. No `rate_limit_bucket`
 **Trade-off, accepted:** members who open the app less than every 5 days do an OTP on most visits, so biometric unlock helps only frequent users. Watch the OTP volume in Metabase after launch.
 
 ## DB-11. Usernames
+
+> Changed by DB-34: with `show_real_name` on, the leaderboard shows the first name and last initial ("Josiah K."), never the full name.
 
 - `member.username text not null`, unique case-insensitively: `create unique index on member (lower(username));` (serves the clash check and the edit check).
 - 3–24 characters: letters, numbers, spaces, hyphens. `CHECK (username ~ '^[A-Za-z0-9][A-Za-z0-9 -]{1,22}[A-Za-z0-9]$')`.

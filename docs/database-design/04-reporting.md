@@ -2,7 +2,7 @@
 type: Design workshop
 title: 4. Reporting
 status: in progress
-updated: 2026-12-03
+updated: 2026-12-22
 ---
 
 # 4. Reporting
@@ -27,16 +27,18 @@ What Metabase may see, and how the database enforces it.
 
 | View | One row per | Main columns |
 |---|---|---|
-| `members` | Member | code, username (or name), intake year, target year, tier label, group label, active this year, claimed at, erased |
-| `investments` | Investment | id, member code, amount (GHS), investment date, month, institution, status, source, created at |
-| `review_rounds` | Review round | investment id, member code, round, submitted at, decided at, hours to decision, decision, reason code, reviewer name |
-| `progress` | Member per year | member code, year, share, approved total, pace %, reached, ranked |
-| `monthly_totals` | Member per month | member code, month, pending total, approved total |
+| `members` | Member | code, username (or name), intake year, target month, tier label, group label, active this year, claimed at, erased |
+| `contributions` | Contribution | id, member code, amount (GHS), type, contribution date, month, institution, status, source, created at |
+| `review_rounds` | Review round | contribution id, member code, round, submitted at, decided at, hours to decision, decision, reason code, reviewer name |
+| `progress` | Member per year | member code, year, monthly share, approved total, reached, target month used |
+| `monthly_totals` | Member per month | member code, month, recorded total, pending total, approved total, savings total, investment total |
 | `otp_volume` | Day | codes sent by channel, not-found requests, verifications |
 | `file_views` | Admin file view | reviewer name, member code, viewed at |
+| `leaderboard_results` | Member per locked month | member code, month, rank, pace %, medal |
+| `claim_disputes` | "This isn't my account" | member code, disputed at. In `reporting_named` only, with the name, so Desmond can follow up |
 
 Reviewer names appear in both schemas: they're staff, and turnaround per reviewer is a normal report.
 
-Views are rebuilt in a migration whenever their tables change. Keep them thin: joins and renames, no business rules beyond the counted-status lists from DB-15.
+Views are rebuilt in a migration whenever their tables change. Keep them thin: joins and renames, no business rules beyond the counted-status lists from DB-30.
 
-**Built so far (migration `00006`):** `members`, `investments` and `monthly_totals` in both schemas. `review_rounds`, `progress`, `otp_volume` and `file_views` are added with their tables. Role settings are scoped to the database (`ALTER ROLE … IN DATABASE`); login, password and connection limit are set by ops ([../ops/metabase.md](../ops/metabase.md)).
+**Built so far (migration `00006`):** `members`, `investments` and `monthly_totals` in both schemas. The DB-28 migration renames `investments` to `contributions` and adds the type and recorded columns. `review_rounds`, `progress`, `otp_volume` and `file_views` are added with their tables. Role settings are scoped to the database (`ALTER ROLE … IN DATABASE`); login, password and connection limit are set by ops ([../ops/metabase.md](../ops/metabase.md)).

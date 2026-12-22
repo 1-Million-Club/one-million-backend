@@ -2,7 +2,7 @@
 type: Design workshop
 title: 3. Imports and shared tables
 status: in progress
-updated: 2026-12-03
+updated: 2026-12-22
 ---
 
 # 3. Imports and shared tables
@@ -30,22 +30,22 @@ The sheet imports, plus the tables every area uses: audit and idempotency.
 | Import | Matches on | A re-run with a changed value |
 |---|---|---|
 | Members | Normalized phone (`member.phone` unique) | Updates name, tier and group labels. Writes `audit_event` |
-| Backfill | `investment.backfill_month` (a `date`, the 1st of the month) + member | Updates the amount and writes a revision of kind `backfilled` with reason `sheet_changed` |
+| Backfill | `contribution.backfill_month` (a `date`, the 1st of the month) + member | Updates the amount and writes a revision of kind `backfilled` with reason `sheet_changed` |
 
-- `investment.backfill_month date`, with `CHECK ((source = 'backfill') = (backfill_month is not null))` and `create unique index on investment (member_id, backfill_month) where backfill_month is not null;` (serves the re-run match).
+- `contribution.backfill_month date`, with `CHECK ((source = 'backfill') = (backfill_month is not null))` and `create unique index on contribution (member_id, backfill_month) where backfill_month is not null;` (serves the re-run match).
 - A cell that is blank on a re-run but had an amount before **voids** that entry, with actor `system`, the `import_run_id` and reason `removed_from_sheet`. Never a delete. This adds `system` (imports only) to who may void in DB-15.
 - The same file run twice changes nothing: every row matches and nothing differs.
 
 ## DB-21. Audit events
 
-`audit_event` holds what has no history table of its own. Investment changes stay in `investment_revision` and `review`, and are not copied here.
+`audit_event` holds what has no history table of its own. Contribution changes stay in `contribution_revision` and `review`, and are not copied here.
 
 **Logged**
 - Member changes: phone, name, username, real-name choice, erasure.
 - Membership ended. Reviewer added, deactivated. Sessions revoked by an admin.
 - **Every admin view of a member's file** (each presigned link issued to an admin).
 - Import runs started and finished.
-- Target-year admin corrections (the change itself is in `target_year_change`; the audit row records the reason and request).
+- Target-month admin corrections (the change itself is in `target_change`; the audit row records the reason and request).
 
 **`audit_event` [I]**
 
@@ -73,7 +73,7 @@ The sheet imports, plus the tables every area uses: audit and idempotency.
 ## DB-22. Idempotency
 
 **Keyed (the client sends `Idempotency-Key`, a UUID):** requests that create something.
-- `POST /investments`, `POST /evidence/upload-urls`, `POST /auth/otp-requests`.
+- `POST /contributions`, `POST /evidence/upload-urls`, `POST /auth/otp-requests`.
 
 **State-guarded (no key):** requests that move an existing record.
 - Approve, reject, void, withdraw, resubmit. They check the current status (DB-15). A repeat returns 409, which the client treats as done.
@@ -85,7 +85,7 @@ The sheet imports, plus the tables every area uses: audit and idempotency.
 | `id` | `bigint` identity | |
 | `key` | `uuid` | From the header |
 | `actor_kind`, `by_member_id`, `by_admin_id` | | DB-2. Keys are scoped to who sent them |
-| `route` | `text` | For example `POST /investments` |
+| `route` | `text` | For example `POST /contributions` |
 | `request_hash` | `bytea` | SHA-256 of the body |
 | `response_status` | `smallint` | Null while in flight |
 | `response_body` | `jsonb` | Null while in flight |
@@ -108,6 +108,8 @@ The sheet imports, plus the tables every area uses: audit and idempotency.
 
 ## DB-24. Push notifications
 
+> Changed by DB-37: a `leaderboard_final` type, sent when the month locks on the 5th. The in-app list below is what the bell opens.
+
 Designed now because the review transaction writes them (area 8). Sending is built after the beta (area 14).
 
 **`notification` [F]**: one row per message. Also the in-app list.
@@ -116,8 +118,8 @@ Designed now because the review transaction writes them (area 8). Sending is bui
 |---|---|---|
 | `id` | `uuid` | The app marks it read |
 | `member_id` | `uuid` → `member` | |
-| `type` | `text` | `CHECK (type in ('investment_approved', 'investment_rejected', 'monthly_nudge'))` |
-| `investment_id` | `uuid` → `investment` | For review outcomes |
+| `type` | `text` | `CHECK (type in ('contribution_approved', 'contribution_rejected', 'monthly_nudge'))` |
+| `contribution_id` | `uuid` → `contribution` | For review outcomes |
 | `title`, `body` | `text` | As sent. Body can hold a rejection note: personal |
 | `created_at`, `sent_at`, `read_at`, `failed_at` | `timestamptz` | Each set once |
 | `failure_reason` | `text` | From FCM |

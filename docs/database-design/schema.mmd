@@ -12,9 +12,12 @@ erDiagram
         text name "personal"
         text phone UK "E.164, personal"
         text username UK "case-insensitive"
-        boolean show_real_name
+        text email "personal"
+        boolean show_real_name "shows Josiah K."
+        text avatar_seed "random, Navii"
         smallint intake_year
-        smallint target_year "null until first set"
+        text intake_label
+        date target_month "null until first set"
         text tier_label
         text group_label
         bigint created_by_import_run_id FK
@@ -32,12 +35,12 @@ erDiagram
         timestamptz created_at
         timestamptz ended_at
     }
-    target_year_change {
+    target_change {
         bigint id PK
         uuid member_id FK
         text kind "first_set, change, admin_correction"
-        smallint old_year
-        smallint new_year
+        date old_month
+        date new_month
         smallint change_year
         text actor_kind
         timestamptz changed_at
@@ -64,9 +67,10 @@ erDiagram
     member_session {
         bigint id PK
         uuid member_id FK
+        text kind "claim or member"
         text device_label "personal"
         timestamptz created_at
-        timestamptz expires_at "fixed 5 days"
+        timestamptz expires_at "5 days, claim 15 min"
         timestamptz last_used_at
         timestamptz revoked_at
         text revoke_reason
@@ -112,16 +116,17 @@ erDiagram
         timestamptz uploaded_at
         timestamptz deleted_at
     }
-    investment {
+    contribution {
         uuid id PK
         uuid member_id FK
         bigint amount_minor "pesewas"
         char3 currency_code "GHS"
-        date investment_date
+        text type "savings, investment, unspecified"
+        date contribution_date
         text institution
         text reference "personal"
         text note "personal"
-        text status "pending, approved, rejected, withdrawn, voided"
+        text status "recorded, pending, approved, rejected, withdrawn, voided"
         text source "app or backfill"
         bigint import_run_id FK
         date backfill_month "unique per member"
@@ -129,8 +134,8 @@ erDiagram
         timestamptz status_changed_at
         date delete_after
     }
-    investment_evidence_link {
-        uuid investment_id PK, FK
+    contribution_evidence_link {
+        uuid contribution_id PK, FK
         uuid evidence_id PK, FK
         uuid member_id "same member both sides"
         timestamptz attached_at
@@ -138,11 +143,11 @@ erDiagram
     }
     review {
         bigint id PK
-        uuid investment_id FK
+        uuid contribution_id FK
         smallint round
         timestamptz submitted_at
         bigint submitted_amount_minor
-        date submitted_investment_date
+        date submitted_contribution_date
         text submitted_institution
         text submitted_reference "personal"
         text decision "approved or rejected"
@@ -155,14 +160,14 @@ erDiagram
     duplicate_flag {
         bigint id PK
         bigint review_id FK
-        uuid investment_id FK
-        uuid resembles_investment_id FK
+        uuid contribution_id FK
+        uuid resembles_contribution_id FK
         text match_kind
         timestamptz created_at
     }
-    investment_revision {
+    contribution_revision {
         bigint id PK
-        uuid investment_id FK
+        uuid contribution_id FK
         text kind
         text status_after
         bigint review_id FK
@@ -176,11 +181,21 @@ erDiagram
         bigint id PK
         uuid member_id FK
         smallint year "unique per member"
-        bigint share_minor "fixed"
+        bigint monthly_share_minor "fixed"
         bigint share_basis_minor
-        smallint target_year_used
+        date target_month_used
         bigint approved_total_minor
         timestamptz reached_at
+    }
+    leaderboard_result {
+        bigint id PK
+        uuid cohort_id FK
+        date month "locked on the 5th"
+        uuid member_id FK
+        integer rank
+        integer pace_bp
+        text medal "gold, silver, bronze"
+        timestamptz locked_at
     }
     import_run {
         bigint id PK
@@ -223,7 +238,8 @@ erDiagram
         uuid id PK
         uuid member_id FK
         text type
-        uuid investment_id FK
+        uuid contribution_id FK
+        date leaderboard_month
         text title
         text body "personal"
         timestamptz sent_at
@@ -240,36 +256,60 @@ erDiagram
     }
     notification_preference {
         uuid member_id PK, FK
-        text type PK "monthly_nudge"
+        text type PK "monthly_nudge, leaderboard_final"
         boolean enabled
+    }
+    learn_item {
+        uuid id PK
+        text category
+        text title
+        text presenter
+        text youtube_id "unlisted"
+        integer duration_seconds
+        uuid cohort_id FK "null means everyone"
+        integer position
+        timestamptz published_at
+    }
+    learn_material {
+        uuid id PK
+        uuid learn_item_id FK
+        text title
+        text kind "link or file"
+        text url
+        text object_key
+        integer position
     }
 
     cohort ||--o{ membership_period : "has members"
     member ||--o{ membership_period : "belongs by year"
-    member ||--o{ target_year_change : "changes target"
+    member ||--o{ target_change : "changes target"
     member ||--o{ otp_challenge : "gets codes"
     member ||--o{ member_session : "logs in"
     member_session ||--o{ refresh_token : "rotates"
     refresh_token |o--o| refresh_token : "replaced by"
     admin_user ||--o{ admin_session : "signs in"
     member ||--o{ evidence : "uploads"
-    member ||--o{ investment : "logs"
-    investment ||--o{ investment_evidence_link : "proved by"
-    evidence ||--o{ investment_evidence_link : "proves"
-    investment ||--|{ review : "reviewed in rounds"
+    member ||--o{ contribution : "logs"
+    contribution ||--o{ contribution_evidence_link : "proved by"
+    evidence ||--o{ contribution_evidence_link : "proves"
+    contribution ||--o{ review : "reviewed in rounds"
     admin_user |o--o{ review : "decides"
     review ||--o{ duplicate_flag : "raises"
-    investment ||--o{ duplicate_flag : "resembles"
-    investment ||--|{ investment_revision : "history"
-    review |o--o{ investment_revision : "caused"
+    contribution ||--o{ duplicate_flag : "resembles"
+    contribution ||--|{ contribution_revision : "history"
+    review |o--o{ contribution_revision : "caused"
     member ||--o{ member_progress : "per year"
     import_run ||--o{ import_row_error : "refuses rows"
-    import_run |o--o{ investment : "backfills"
+    import_run |o--o{ contribution : "backfills"
     import_run |o--o{ member : "creates"
     import_run |o--o{ membership_period : "creates"
     member |o--o{ audit_event : "concerns"
     member ||--o{ notification : "receives"
-    investment |o--o{ notification : "about"
+    contribution |o--o{ notification : "about"
     member ||--o{ device_token : "has phones"
     member_session ||--o{ device_token : "registered"
     member ||--o{ notification_preference : "chooses"
+    member ||--o{ leaderboard_result : "finishes"
+    cohort ||--o{ leaderboard_result : "ranks"
+    cohort |o--o{ learn_item : "sees"
+    learn_item ||--o{ learn_material : "has"

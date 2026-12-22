@@ -52,14 +52,14 @@ Every link stays a real foreign key. System actions (imports, retention, jobs) a
 ## DB-3. Dates and times
 
 - **Events** (submitted, approved, code sent, file deleted) are `timestamptz`. The database session runs in UTC.
-- **The investment date** is a plain `date`: the day on the receipt, in Accra. No time part.
-- Months are derived with `date_trunc('month', investment_date)`. No stored month column.
+- **The contribution date** is a plain `date`: the day on the receipt, in Accra. No time part.
+- Months are derived with `date_trunc('month', contribution_date)`. No stored month column.
 - Ghana is UTC all year with no daylight saving, so "which day" and "which month" match in UTC and Accra. Code still names `Africa/Accra` explicitly wherever it picks a day or month from a moment, such as the 25th nudge or the start of a year.
 
 ## DB-4. History: current row plus a revision log
 
-- The main row (for example `investment`) holds the current state and is updated in place. It is labelled **[F]**: only allowed status moves and listed columns may change.
-- Every change also inserts one row into the matching revision table (for example `investment_revision`): the prior values, the new status, the actor (DB-2), the reason, and the time.
+- The main row (for example `contribution`) holds the current state and is updated in place. It is labelled **[F]**: only allowed status moves and listed columns may change.
+- Every change also inserts one row into the matching revision table (for example `contribution_revision`): the prior values, the new status, the actor (DB-2), the reason, and the time.
 - The revision table is **[I]**. A trigger refuses `UPDATE` and `DELETE` for every login.
 - The app writes the main row and its revision in the same transaction. A change with no revision is a bug.
 - No event-sourcing and no versioned copies of rows.
@@ -69,8 +69,8 @@ Every link stays a real foreign key. System actions (imports, retention, jobs) a
 When a member asks to be erased:
 
 - `member`: name, phone, username and code are replaced with placeholders ("Removed member 42"), `erased_at` is set, and login is impossible.
-- Their files are deleted from R2, and `investment_evidence` rows lose their object key and OCR text.
-- Personal free-text fields on their investments and revisions are set to null: notes, references, device OCR text, extracted text, and the reviewer's note.
+- Their files are deleted from R2, and `contribution_evidence` rows lose their object key and OCR text.
+- Personal free-text fields on their contributions and revisions are set to null: notes, references, device OCR text, extracted text, and the reviewer's note.
 - Amounts, dates, statuses and the actor columns stay. Cohort totals in Metabase don't change.
 - They drop off the leaderboard.
 
@@ -86,7 +86,7 @@ Erasure runs as an admin command, needs a reason, and writes an `audit_event`.
 
 | UUIDv7 | `bigint generated always as identity` |
 |---|---|
-| `member`, `investment`, `investment_evidence`, `admin_user`, `cohort`, `notification`, `learning_video` | `investment_revision`, `audit_event`, `otp_challenge`, `refresh_token`, `rate_limit_bucket`, `idempotency_record`, `duplicate_flag`, `target_year_change`, `membership_period`, `import_run`, `device_token`, `extraction` |
+| `member`, `contribution`, `contribution_evidence`, `admin_user`, `cohort`, `notification`, `learn_item`, `learn_material` | `contribution_revision`, `audit_event`, `otp_challenge`, `refresh_token`, `rate_limit_bucket`, `idempotency_record`, `duplicate_flag`, `target_change`, `leaderboard_result`, `membership_period`, `import_run`, `device_token`, `extraction` |
 
 - The app generates UUIDv7s. The column default is Postgres 18's `uuidv7()`, so scripts get one too.
 - If a `bigint` table ever has to appear in the API, it gets a UUID column then.
