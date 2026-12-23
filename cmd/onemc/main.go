@@ -226,7 +226,14 @@ func otpSender(cfg *config.Config) (identity.Sender, error) {
 		slog.Warn("OTP_SENDER=log: codes are written to the log, not sent")
 		return identity.LogSender{Logger: slog.Default()}, nil
 	case "zend":
-		return nil, errors.New("OTP_SENDER=zend isn't built yet; use log in development")
+		z := cfg.Auth.Zend
+		if z.WhatsAppTemplateID == "" {
+			slog.Warn("ZEND_WHATSAPP_TEMPLATE_ID is empty: numbers outside Ghana can't get codes")
+		}
+		return identity.ZendSender{
+			APIKey: z.APIKey, BaseURL: z.BaseURL, SenderID: z.SenderID,
+			WhatsAppTemplateID: z.WhatsAppTemplateID, WhatsAppCodeParam: z.WhatsAppCodeParam,
+		}, nil
 	default:
 		return nil, fmt.Errorf("unknown OTP_SENDER %q", cfg.Auth.OTPSender)
 	}

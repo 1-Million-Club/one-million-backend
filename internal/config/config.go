@@ -28,6 +28,16 @@ type AuthConfig struct {
 	HashSecret  []byte // keys the HMAC for OTP codes and IP addresses
 	OTPSender   string // "log" (development only) or "zend"
 	TrustProxy  bool   // take the client IP from X-Real-Ip (set by Traefik)
+	Zend        ZendConfig
+}
+
+// ZendConfig is for OTP_SENDER=zend. Zend only delivers; we make the codes.
+type ZendConfig struct {
+	APIKey             string
+	BaseURL            string
+	SenderID           string // approved SMS sender ID; empty uses the account default
+	WhatsAppTemplateID string // needed for non-Ghana numbers
+	WhatsAppCodeParam  string
 }
 
 const minSecretBytes = 32
@@ -47,6 +57,9 @@ func (c *Config) ValidateForServe() error {
 			errs = append(errs, errors.New("OTP_SENDER=log prints codes to the log and is only allowed in development"))
 		}
 	case "zend":
+		if c.Auth.Zend.APIKey == "" {
+			errs = append(errs, errors.New("ZEND_API_KEY is required when OTP_SENDER=zend"))
+		}
 	default:
 		errs = append(errs, fmt.Errorf("OTP_SENDER must be log or zend, not %q", c.Auth.OTPSender))
 	}
@@ -138,6 +151,13 @@ func Load() (*Config, error) {
 		HashSecret:  []byte(os.Getenv("AUTH_HASH_SECRET")),
 		OTPSender:   envOr("OTP_SENDER", "log"),
 		TrustProxy:  envOr("TRUST_PROXY", "false") == "true",
+		Zend: ZendConfig{
+			APIKey:             os.Getenv("ZEND_API_KEY"),
+			BaseURL:            envOr("ZEND_BASE_URL", "https://api.tryzend.com"),
+			SenderID:           os.Getenv("ZEND_SENDER_ID"),
+			WhatsAppTemplateID: os.Getenv("ZEND_WHATSAPP_TEMPLATE_ID"),
+			WhatsAppCodeParam:  envOr("ZEND_WHATSAPP_CODE_PARAM", "code"),
+		},
 	}
 
 	if len(errs) > 0 {

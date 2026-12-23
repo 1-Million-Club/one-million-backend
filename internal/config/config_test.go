@@ -18,7 +18,8 @@ func setRequiredEnv(t *testing.T) {
 	// Clear optional variables a developer's shell may have loaded from .env.
 	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT",
 		"APP_ENV", "LOG_LEVEL", "HTTP_ADDR", "HTTP_SHUTDOWN_TIMEOUT",
-		"AUTH_TOKEN_SECRET", "AUTH_HASH_SECRET", "OTP_SENDER", "TRUST_PROXY"} {
+		"AUTH_TOKEN_SECRET", "AUTH_HASH_SECRET", "OTP_SENDER", "TRUST_PROXY",
+		"ZEND_API_KEY", "ZEND_BASE_URL", "ZEND_SENDER_ID", "ZEND_WHATSAPP_TEMPLATE_ID", "ZEND_WHATSAPP_CODE_PARAM"} {
 		t.Setenv(k, "")
 	}
 }
@@ -156,6 +157,19 @@ func TestValidateForServe(t *testing.T) {
 		}
 		if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "OTP_SENDER") {
 			t.Errorf("got %v, want an OTP_SENDER error", err)
+		}
+	})
+
+	t.Run("zend needs an API key", func(t *testing.T) {
+		t.Setenv("AUTH_TOKEN_SECRET", secret)
+		t.Setenv("AUTH_HASH_SECRET", secret)
+		t.Setenv("OTP_SENDER", "zend")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "ZEND_API_KEY") {
+			t.Errorf("got %v, want a ZEND_API_KEY error", err)
 		}
 	})
 
