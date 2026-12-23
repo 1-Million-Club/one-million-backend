@@ -1,0 +1,107 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
+	"github.com/1-Million-Club/one-million-backend/internal/identity"
+)
+
+// AppHandlers joins the built app handlers. Each module's handlers are
+// embedded at the top level; anything not built yet falls through to the
+// deeper StrictUnimplemented and answers 501.
+type AppHandlers struct {
+	*identity.Handlers
+	unbuiltApp
+}
+
+type unbuiltApp struct{ appapi.StrictUnimplemented }
+
+var _ appapi.StrictServerInterface = AppHandlers{}
+
+// Authenticator checks a bearer token for a token kind.
+type Authenticator interface {
+	Authenticate(raw, wantKind string) (identity.Principal, error)
+}
+
+// Security scheme names in api/app.yaml, and the token kind each accepts.
+var schemeKinds = map[string]string{
+	"memberToken": identity.KindMember,
+	"claimToken":  identity.KindClaim,
+}
+
+// access is what an operation needs: nothing (public), or one of the kinds.
+type access struct {
+	public bool
+	kinds  []string
+}
+
+// tokenKinds reads each operation's security from the spec, keyed by the
+// lower-cased operationId (the generated code passes "RequestOtp" for
+// "requestOtp"). `security: []`
+// makes an operation public. A scheme we don't know adds no kind, so an
+// operation that lists only unknown schemes accepts no token at all.
+func tokenKinds(spec *openapi3.T) map[string]access {
+	out := map[string]access{}
+	for _, item := range spec.Paths.Map() {
+		for _, op := range item.Operations() {
+			reqs := spec.Security
+			if op.Security != nil {
+				reqs = *op.Security
+			}
+			a := access{public: len(reqs) == 0}
+			for _, req := range reqs {
+				if len(req) == 0 {
+					a.public = true
+				}
+				for name := range req {
+					if k, ok := schemeKinds[name]; ok {
+						a.kinds = append(a.kinds, k)
+					}
+				}
+			}
+			out[strings.ToLower(op.OperationID)] = a
+		}
+	}
+	return out
+}
+
+// requireToken returns strict middleware that checks the bearer token an
+// operation's security asks for and puts the Principal in the context.
+// An operation the spec doesn't know is refused, so nothing is open by accident.
+func requireToken(auth Authenticator, kinds map[string]access) appapi.StrictMiddlewareFunc {
+	return func(next appapi.StrictHandlerFunc, operationID string) appapi.StrictHandlerFunc {
+		want, known := kinds[strings.ToLower(operationID)]
+		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+			if !known {
+				return nil, identity.ErrUnauthorized
+			}
+			if want.public {
+				return next(ctx, w, r, req)
+			}
+			raw, ok := bearer(r)
+			if !ok || auth == nil {
+				return nil, identity.ErrUnauthorized
+			}
+			for _, kind := range want.kinds {
+				if p, err := auth.Authenticate(raw, kind); err == nil {
+					return next(identity.WithPrincipal(ctx, p), w, r, req)
+				}
+			}
+			return nil, identity.ErrUnauthorized
+		}
+	}
+}
+
+func bearer(r *http.Request) (string, bool) {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return "", false
+	}
+	return strings.TrimSpace(h[len(prefix):]), true
+}

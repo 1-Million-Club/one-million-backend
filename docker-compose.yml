@@ -33,6 +33,10 @@ services:
       DB_PASSWORD: onemc_dev
       DB_NAME: onemc
       DB_SSLMODE: disable
+      # Local development only. Real secrets live in Dokploy.
+      AUTH_TOKEN_SECRET: local-development-token-secret-not-for-real-use
+      AUTH_HASH_SECRET: local-development-hash-secret-not-for-real-use
+      OTP_SENDER: log
     ports:
       - "8080:8080"
 

@@ -9,8 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
+	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -23,6 +27,8 @@ type Error struct {
 	Code    string
 	Message string
 	Details []FieldError
+	// RetryAfter, when set, is sent as the Retry-After header (whole seconds).
+	RetryAfter time.Duration
 }
 
 // FieldError points at one invalid field.
@@ -72,6 +78,9 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 			e = ErrInternal
 		}
 	}
+	if e.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(e.RetryAfter.Seconds()))))
+	}
 	WriteJSON(w, e.Status, apiError{
 		Code:    e.Code,
 		Message: e.Message,
@@ -92,7 +101,35 @@ type ctxKey int
 const (
 	requestIDKey ctxKey = iota
 	loggerKey
+	clientIPKey
 )
+
+// ClientIP returns the caller's IP address, as ClientIPMiddleware found it.
+func ClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey).(string)
+	return ip
+}
+
+// ClientIPMiddleware records the caller's IP for rate limits. With trustProxy
+// it reads X-Real-Ip, which Traefik overwrites on every request; otherwise it
+// uses the TCP peer. The IP is never logged.
+func ClientIPMiddleware(trustProxy bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := ""
+			if trustProxy {
+				ip = strings.TrimSpace(r.Header.Get("X-Real-Ip"))
+			}
+			if ip == "" {
+				ip = r.RemoteAddr
+				if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+					ip = host
+				}
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey, ip)))
+		})
+	}
+}
 
 // RequestID returns the ID given to this request, or "" outside a request.
 func RequestID(ctx context.Context) string {

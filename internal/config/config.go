@@ -18,6 +18,39 @@ type Config struct {
 	LogLevel slog.Level
 	HTTP     HTTPConfig
 	DB       DBConfig
+	Auth     AuthConfig
+}
+
+// AuthConfig holds sign-in secrets and settings. Only `serve` needs them,
+// so they're checked by ValidateForServe, not Load.
+type AuthConfig struct {
+	TokenSecret []byte // signs access and claim tokens
+	HashSecret  []byte // keys the HMAC for OTP codes and IP addresses
+	OTPSender   string // "log" (development only) or "zend"
+	TrustProxy  bool   // take the client IP from X-Real-Ip (set by Traefik)
+}
+
+const minSecretBytes = 32
+
+// ValidateForServe checks what the API needs on top of Load.
+func (c *Config) ValidateForServe() error {
+	var errs []error
+	if len(c.Auth.TokenSecret) < minSecretBytes {
+		errs = append(errs, fmt.Errorf("AUTH_TOKEN_SECRET must be at least %d bytes", minSecretBytes))
+	}
+	if len(c.Auth.HashSecret) < minSecretBytes {
+		errs = append(errs, fmt.Errorf("AUTH_HASH_SECRET must be at least %d bytes", minSecretBytes))
+	}
+	switch c.Auth.OTPSender {
+	case "log":
+		if c.Env != "development" {
+			errs = append(errs, errors.New("OTP_SENDER=log prints codes to the log and is only allowed in development"))
+		}
+	case "zend":
+	default:
+		errs = append(errs, fmt.Errorf("OTP_SENDER must be log or zend, not %q", c.Auth.OTPSender))
+	}
+	return errors.Join(errs...)
 }
 
 // HTTPConfig holds the API server settings.
@@ -100,10 +133,17 @@ func Load() (*Config, error) {
 		ShutdownTimeout: durationOr("HTTP_SHUTDOWN_TIMEOUT", 20*time.Second, &errs),
 	}
 
+	authCfg := AuthConfig{
+		TokenSecret: []byte(os.Getenv("AUTH_TOKEN_SECRET")),
+		HashSecret:  []byte(os.Getenv("AUTH_HASH_SECRET")),
+		OTPSender:   envOr("OTP_SENDER", "log"),
+		TrustProxy:  envOr("TRUST_PROXY", "false") == "true",
+	}
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("loading config: %w", errors.Join(errs...))
 	}
-	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db}, nil
+	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db, Auth: authCfg}, nil
 }
 
 func envOr(key, fallback string) string {

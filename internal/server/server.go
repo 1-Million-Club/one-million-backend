@@ -38,6 +38,10 @@ type Deps struct {
 	DB     Pinger
 	App    appapi.StrictServerInterface
 	Admin  adminapi.StrictServerInterface
+	Auth   Authenticator // checks member and claim tokens
+	// TrustProxy takes the client IP from X-Real-Ip, which Traefik sets.
+	// Leave it off unless a proxy we run is in front.
+	TrustProxy bool
 }
 
 // New returns the full HTTP handler.
@@ -53,7 +57,7 @@ func New(d Deps) (http.Handler, error) {
 	}
 
 	r := chi.NewRouter()
-	r.Use(httpx.RequestIDMiddleware(d.Logger), httpx.AccessLog, httpx.Recover)
+	r.Use(httpx.RequestIDMiddleware(d.Logger), httpx.AccessLog, httpx.Recover, httpx.ClientIPMiddleware(d.TrustProxy))
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) { httpx.WriteError(w, r, httpx.ErrNotFound) })
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, httpx.ErrMethodNotAllowed)
@@ -76,7 +80,9 @@ func New(d Deps) (http.Handler, error) {
 	r.Route(appPrefix, func(sr chi.Router) {
 		sr.Use(httpx.NoStore, httpx.LimitBody(maxBodyBytes), validate(appSpec, appPrefix))
 		appapi.HandlerWithOptions(
-			appapi.NewStrictHandlerWithOptions(d.App, nil, appapi.StrictHTTPServerOptions{
+			appapi.NewStrictHandlerWithOptions(d.App, []appapi.StrictMiddlewareFunc{
+				requireToken(d.Auth, tokenKinds(appSpec)),
+			}, appapi.StrictHTTPServerOptions{
 				RequestErrorHandlerFunc:  requestError,
 				ResponseErrorHandlerFunc: httpx.WriteError,
 			}),
@@ -117,8 +123,9 @@ func readiness(db Pinger) http.HandlerFunc {
 }
 
 // validate checks every request against the spec before a handler sees it:
-// types, required fields, patterns, enums and limits. Auth is checked
-// separately (areas 3 and 5), so the spec's security is skipped here.
+// types, required fields, patterns, enums and limits. Tokens are checked by
+// requireToken (app) and the admin cookie check (area 3), so the spec's
+// security is skipped here.
 func validate(spec *openapi3.T, prefix string) func(http.Handler) http.Handler {
 	spec.Servers = nil // match paths only; hosts differ per environment
 	return validator.OapiRequestValidatorWithOptions(spec, &validator.Options{
