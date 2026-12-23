@@ -13,8 +13,20 @@ import (
 	"testing"
 
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
+	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 )
+
+// fakeAuth accepts "member-token" as a member and "claim-token" as a claim.
+type fakeAuth struct{}
+
+func (fakeAuth) Authenticate(raw, want string) (identity.Principal, error) {
+	kinds := map[string]string{"member-token": identity.KindMember, "claim-token": identity.KindClaim}
+	if kinds[raw] != want {
+		return identity.Principal{}, identity.ErrUnauthorized
+	}
+	return identity.Principal{MemberID: "m1", SessionID: 1, Kind: want}, nil
+}
 
 type fakeDB struct{ err error }
 
@@ -34,6 +46,9 @@ func newServer(t *testing.T, d server.Deps) (http.Handler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
 	d.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	if d.Auth == nil {
+		d.Auth = fakeAuth{}
+	}
 	h, err := server.New(d)
 	if err != nil {
 		t.Fatalf("building server: %v", err)
@@ -43,6 +58,12 @@ func newServer(t *testing.T, d server.Deps) (http.Handler, *bytes.Buffer) {
 
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return doAs(t, h, "member-token", method, path, body)
+}
+
+// doAs sends the request with a bearer token ("" for none).
+func doAs(t *testing.T, h http.Handler, token, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	var r io.Reader
 	if body != "" {
 		r = strings.NewReader(body)
@@ -50,6 +71,9 @@ func do(t *testing.T, h http.Handler, method, path, body string) *httptest.Respo
 	req := httptest.NewRequestWithContext(t.Context(), method, path, r)
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -206,5 +230,33 @@ func TestAPI_PanicBecomesInternalError(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "boom") {
 		t.Error("panic not logged")
+	}
+}
+
+func TestAPI_Tokens(t *testing.T) {
+	h, _ := newServer(t, server.Deps{})
+
+	cases := []struct {
+		name, token, method, path, body string
+		want                            int
+	}{
+		{"sign-in needs no token", "", http.MethodPost, "/api/v1/auth/otp-requests", `{"phone":"+233241234567"}`, http.StatusNotImplemented},
+		{"member route without a token", "", http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized},
+		{"member route with a bad token", "nonsense", http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized},
+		{"member route with a claim token", "claim-token", http.MethodGet, "/api/v1/me", "", http.StatusUnauthorized},
+		{"member route with a member token", "member-token", http.MethodGet, "/api/v1/me", "", http.StatusNotImplemented},
+		{"claim route with a member token", "member-token", http.MethodGet, "/api/v1/claim", "", http.StatusUnauthorized},
+		{"claim route with a claim token", "claim-token", http.MethodGet, "/api/v1/claim", "", http.StatusNotImplemented},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := doAs(t, h, c.token, c.method, c.path, c.body)
+			if rec.Code != c.want {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, c.want, rec.Body.String())
+			}
+			if c.want == http.StatusUnauthorized && decodeError(t, rec).Code != "unauthorized" {
+				t.Errorf("body = %s", rec.Body.String())
+			}
+		})
 	}
 }

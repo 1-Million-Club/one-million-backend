@@ -24,6 +24,7 @@ import (
 
 	"github.com/1-Million-Club/one-million-backend/internal/config"
 	"github.com/1-Million-Club/one-million-backend/internal/database"
+	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 )
@@ -219,14 +220,54 @@ func printProblems(out io.Writer, title string, problems []importer.Problem) {
 }
 
 // serve runs the API until SIGINT or SIGTERM, then drains in-flight requests.
+func otpSender(cfg *config.Config) (identity.Sender, error) {
+	switch cfg.Auth.OTPSender {
+	case "log":
+		slog.Warn("OTP_SENDER=log: codes are written to the log, not sent")
+		return identity.LogSender{Logger: slog.Default()}, nil
+	case "zend":
+		z := cfg.Auth.Zend
+		if z.WhatsAppTemplateID == "" {
+			slog.Warn("ZEND_WHATSAPP_TEMPLATE_ID is empty: numbers outside Ghana can't get codes")
+		}
+		return identity.ZendSender{
+			APIKey: z.APIKey, BaseURL: z.BaseURL, SenderID: z.SenderID,
+			WhatsAppTemplateID: z.WhatsAppTemplateID, WhatsAppCodeParam: z.WhatsAppCodeParam,
+		}, nil
+	default:
+		return nil, fmt.Errorf("unknown OTP_SENDER %q", cfg.Auth.OTPSender)
+	}
+}
+
 func serve(ctx context.Context, cfg *config.Config) error {
+	if err := cfg.ValidateForServe(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	sender, err := otpSender(cfg)
+	if err != nil {
+		return err
+	}
+
 	pool, err := database.Connect(ctx, cfg.DB)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	handler, err := server.New(server.Deps{Logger: slog.Default(), DB: pool})
+	ids := identity.NewService(identity.Options{
+		DB:          pool,
+		Sender:      sender,
+		TokenSecret: cfg.Auth.TokenSecret,
+		HashSecret:  cfg.Auth.HashSecret,
+		Logger:      slog.Default(),
+	})
+	handler, err := server.New(server.Deps{
+		Logger:     slog.Default(),
+		DB:         pool,
+		App:        server.AppHandlers{Handlers: identity.NewHandlers(ids)},
+		Auth:       ids,
+		TrustProxy: cfg.Auth.TrustProxy,
+	})
 	if err != nil {
 		return err
 	}

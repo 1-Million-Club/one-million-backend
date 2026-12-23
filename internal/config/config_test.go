@@ -17,7 +17,9 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("DB_NAME", "onemc")
 	// Clear optional variables a developer's shell may have loaded from .env.
 	for _, k := range []string{"DB_SSLMODE", "DB_MAX_CONNS", "DB_MIN_CONNS", "DB_CONN_MAX_LIFETIME", "DB_ACQUIRE_TIMEOUT",
-		"APP_ENV", "LOG_LEVEL", "HTTP_ADDR", "HTTP_SHUTDOWN_TIMEOUT"} {
+		"APP_ENV", "LOG_LEVEL", "HTTP_ADDR", "HTTP_SHUTDOWN_TIMEOUT",
+		"AUTH_TOKEN_SECRET", "AUTH_HASH_SECRET", "OTP_SENDER", "TRUST_PROXY",
+		"ZEND_API_KEY", "ZEND_BASE_URL", "ZEND_SENDER_ID", "ZEND_WHATSAPP_TEMPLATE_ID", "ZEND_WHATSAPP_CODE_PARAM"} {
 		t.Setenv(k, "")
 	}
 }
@@ -125,4 +127,61 @@ func TestLoad_BadEnvAndLogLevel(t *testing.T) {
 			t.Errorf("error %q does not name %s", err, k)
 		}
 	}
+}
+
+func TestValidateForServe(t *testing.T) {
+	setRequiredEnv(t)
+	secret := strings.Repeat("s", 32)
+
+	t.Run("short secrets are refused", func(t *testing.T) {
+		t.Setenv("AUTH_TOKEN_SECRET", "short")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = cfg.ValidateForServe()
+		for _, k := range []string{"AUTH_TOKEN_SECRET", "AUTH_HASH_SECRET"} {
+			if err == nil || !strings.Contains(err.Error(), k) {
+				t.Errorf("error %v does not name %s", err, k)
+			}
+		}
+	})
+
+	t.Run("the log sender is refused outside development", func(t *testing.T) {
+		t.Setenv("AUTH_TOKEN_SECRET", secret)
+		t.Setenv("AUTH_HASH_SECRET", secret)
+		t.Setenv("APP_ENV", "production")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "OTP_SENDER") {
+			t.Errorf("got %v, want an OTP_SENDER error", err)
+		}
+	})
+
+	t.Run("zend needs an API key", func(t *testing.T) {
+		t.Setenv("AUTH_TOKEN_SECRET", secret)
+		t.Setenv("AUTH_HASH_SECRET", secret)
+		t.Setenv("OTP_SENDER", "zend")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.ValidateForServe(); err == nil || !strings.Contains(err.Error(), "ZEND_API_KEY") {
+			t.Errorf("got %v, want a ZEND_API_KEY error", err)
+		}
+	})
+
+	t.Run("development with secrets is fine", func(t *testing.T) {
+		t.Setenv("AUTH_TOKEN_SECRET", secret)
+		t.Setenv("AUTH_HASH_SECRET", secret)
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.ValidateForServe(); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
 }

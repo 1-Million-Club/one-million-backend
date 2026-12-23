@@ -156,7 +156,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 8; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -435,4 +435,82 @@ func TestMembershipPeriod_EndedIsFinal(t *testing.T) {
 
 	_, err = pool.Exec(ctx(t), `INSERT INTO membership_period (member_id, cohort_id) VALUES ($1, $2)`, member, cohort)
 	mustFail(t, err, "membership_period_member_cohort_key")
+}
+
+func TestAuthTables_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+
+	t.Run("a found request has a channel, an unknown one doesn't", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO otp_request (phone, found, ip_hash, channel) VALUES ('+233240000000', true, '\x01', NULL)`)
+		mustFail(t, err, "otp_request_found_channel_check")
+	})
+
+	var challenge int64
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO otp_challenge (member_id, phone, channel, code_hash, expires_at)
+		 VALUES ($1, '+233240000001', 'sms', '\x02', now() + interval '5 minutes') RETURNING id`, member,
+	).Scan(&challenge); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("attempts stop at 5 and never go down", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE otp_challenge SET attempts = 6 WHERE id = $1`, challenge)
+		mustFail(t, err, "otp_challenge_attempts_check")
+		if _, err = pool.Exec(ctx(t), `UPDATE otp_challenge SET attempts = 2 WHERE id = $1`, challenge); err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx(t), `UPDATE otp_challenge SET attempts = 1 WHERE id = $1`, challenge)
+		mustFail(t, err, "never go down")
+	})
+
+	t.Run("a code is consumed once and its hash never changes", func(t *testing.T) {
+		if _, err := pool.Exec(ctx(t), `UPDATE otp_challenge SET consumed_at = now() WHERE id = $1`, challenge); err != nil {
+			t.Fatal(err)
+		}
+		_, err := pool.Exec(ctx(t), `UPDATE otp_challenge SET consumed_at = now() + interval '1 second' WHERE id = $1`, challenge)
+		mustFail(t, err, "set once")
+		_, err = pool.Exec(ctx(t), `UPDATE otp_challenge SET code_hash = '\x03' WHERE id = $1`, challenge)
+		mustFail(t, err, "only attempts")
+	})
+
+	var session int64
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO member_session (member_id, expires_at) VALUES ($1, now() + interval '5 days') RETURNING id`, member,
+	).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("a session's expiry never moves", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE member_session SET expires_at = expires_at + interval '1 day' WHERE id = $1`, session)
+		mustFail(t, err, "are fixed")
+	})
+
+	t.Run("a revoked session stays revoked and is never deleted", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE member_session SET revoked_at = now() WHERE id = $1`, session)
+		mustFail(t, err, "member_session_revoked_check")
+		if _, err = pool.Exec(ctx(t),
+			`UPDATE member_session SET revoked_at = now(), revoke_reason = 'logout' WHERE id = $1`, session); err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx(t), `UPDATE member_session SET revoked_at = NULL, revoke_reason = NULL WHERE id = $1`, session)
+		mustFail(t, err, "stays revoked")
+		_, err = pool.Exec(ctx(t), `DELETE FROM member_session WHERE id = $1`, session)
+		mustFail(t, err, "cannot be deleted")
+	})
+
+	t.Run("a used refresh token stays used", func(t *testing.T) {
+		var tok int64
+		if err := pool.QueryRow(ctx(t),
+			`INSERT INTO refresh_token (session_id, token_hash) VALUES ($1, '\x04') RETURNING id`, session,
+		).Scan(&tok); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx(t), `UPDATE refresh_token SET used_at = now() WHERE id = $1`, tok); err != nil {
+			t.Fatal(err)
+		}
+		_, err := pool.Exec(ctx(t), `UPDATE refresh_token SET used_at = NULL WHERE id = $1`, tok)
+		mustFail(t, err, "stays used")
+	})
 }
