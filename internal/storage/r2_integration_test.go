@@ -112,6 +112,17 @@ func TestR2_AgainstS3Server(t *testing.T) {
 		}
 	})
 
+	t.Run("a deleted file is gone, and deleting it again is fine", func(t *testing.T) {
+		for range 2 {
+			if err := store.Delete(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := store.Head(ctx, key); !errors.Is(err, storage.ErrNotFound) {
+			t.Errorf("got %v", err)
+		}
+	})
+
 	t.Run("a missing object is ErrNotFound", func(t *testing.T) {
 		if _, err := store.Head(ctx, key+"-missing"); !errors.Is(err, storage.ErrNotFound) {
 			t.Errorf("got %v", err)

@@ -54,6 +54,7 @@ Each submission or resubmission opens one **`review`** round. The reviewer's dec
 | `reason_code`, `reason_label`, `reason_note` | `text` | Rejections only. Codes: `unreadable`, `amount_mismatch`, `date_mismatch`, `duplicate`, `not_a_contribution`. Note is personal |
 | `corrected_fields` | `jsonb` | A reviewer's typo fix on approval: `{ "contributionDate": { "from": …, "to": … } }`. Null if none |
 | `closed_by_withdrawal_at` | `timestamptz` | Set if the member withdraws while the round is open |
+| `closed_by_void_at` | `timestamptz` | Set if a reviewer voids the entry while the round is open (added in area 8) |
 
 **Rules**
 - At most one open round per contribution: `create unique index on review (contribution_id) where decided_at is null and closed_by_withdrawal_at is null;` (also serves "the open round for this contribution").
@@ -168,6 +169,7 @@ On every submit and resubmit, the app looks for the member's own `pending` or `a
 
 - A rejected entry can be resubmitted at any time. If its old file is gone, the member attaches new proof.
 - **Daily job:** find `evidence` rows not yet deleted where every linked contribution has `delete_after < today` (and none is null). Delete the object from R2 first, then clear `object_key` and the OCR text, and set `deleted_at`. The row stays as history.
+- Once a file is deleted, the member may upload the same one again, unless it proved an approved entry. The unique key only covers files we still hold (changed in area 8).
 - An `evidence` row with no links at all (uploaded, never submitted) is deleted after 7 days.
 
 **`evidence` [F]**
@@ -179,7 +181,7 @@ On every submit and resubmit, the app looks for the member's own `pending` or `a
 | `object_key` | `text` | Cleared on deletion |
 | `mime_type` | `text` | `CHECK (mime_type in ('image/jpeg', 'image/png', 'image/heic', 'application/pdf'))` |
 | `size_bytes` | `integer` | `CHECK (size_bytes between 1 and 10485760)` |
-| `sha256` | `bytea` | `unique (member_id, sha256)` |
+| `sha256` | `bytea` | `unique (member_id, sha256) where deleted_at is null` |
 | `device_ocr_text` | `text` | From the phone. Personal. Cleared on deletion |
 | `pdf_text` | `text` | From `pdftotext`. Personal. Cleared on deletion |
 | `uploaded_at`, `deleted_at` | `timestamptz` | |
@@ -216,6 +218,8 @@ On every submit and resubmit, the app looks for the member's own `pending` or `a
 - On a member's first target-year set, for the current year.
 - On membership activation mid-year, if they already have a target year.
 - On any approval for a member with no row for that year (lapsed members still track), created then with the same rule.
+
+A member with no target month has no share, so no row is written until they set one. The total is summed again on every change instead of adding and subtracting, so it can't drift.
 
 **Pace at read time:** `approved_total_minor ÷ (share_minor × months started this year ÷ 12)`. Not stored.
 

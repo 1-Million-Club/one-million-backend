@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
 // Submission is a new entry: its fields, plus proof if there is any.
@@ -345,7 +347,13 @@ func (s *Service) Withdraw(ctx context.Context, memberID, id string) (Contributi
 			`UPDATE contribution SET status = 'withdrawn', delete_after = $2 WHERE id = $1`, id, deleteAfter); err != nil {
 			return err
 		}
-		return s.revise(ctx, tx, memberID, id, "withdrawn", statusWithdrawn, reviewID, nil)
+		if err := s.revise(ctx, tx, memberID, id, "withdrawn", statusWithdrawn, reviewID, nil); err != nil {
+			return err
+		}
+		if r.Status != statusApproved {
+			return nil
+		}
+		return progress.Refresh(ctx, tx, memberID, r.Date.Year(), s.now())
 	})
 	if err != nil {
 		return Contribution{}, err

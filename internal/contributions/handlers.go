@@ -74,6 +74,9 @@ func toAPI(c *Contribution) appapi.Contribution {
 			RejectedAt:  r.RejectedAt,
 		}
 	}
+	if f := c.Fix; f != nil {
+		out.ReviewerCorrection = &appapi.ReviewerCorrection{Fields: f.Fields, Reason: f.Reason}
+	}
 	return out
 }
 

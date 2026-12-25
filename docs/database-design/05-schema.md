@@ -202,7 +202,7 @@ Indexes: `unique (token_hash)` — every request. `(admin_user_id) where revoked
 | `uploaded_at` | `timestamptz` | not null | |
 | `deleted_at` | `timestamptz` | | |
 
-Unique `(id, member_id)` — composite FK target. Indexes: `unique (member_id, sha256)` — duplicate-file refusal. `(uploaded_at) where deleted_at is null` — unlinked uploads after 7 days.
+Unique `(id, member_id)` — composite FK target. Indexes: `unique (member_id, sha256) where deleted_at is null` — duplicate-file refusal. `(uploaded_at) where deleted_at is null` — unlinked uploads after 7 days.
 
 ### `contribution` [F]
 
@@ -268,8 +268,9 @@ FKs `(contribution_id, member_id)` → `contribution (id, member_id)` and `(evid
 | reason | | `reason_code in ('unreadable', 'amount_mismatch', 'date_mismatch', 'duplicate', 'not_a_contribution')` | P (note) |
 | `corrected_fields` | `jsonb` | typo fix on approval | |
 | `closed_by_withdrawal_at` | `timestamptz` | | |
+| `closed_by_void_at` | `timestamptz` | | |
 
-`CHECK ((decision = 'rejected') = (reason_code is not null))`. Decision columns fill once. Indexes: `unique (contribution_id, round)`; `unique (contribution_id) where decided_at is null and closed_by_withdrawal_at is null` — one open round; `(submitted_at) where decided_at is null and closed_by_withdrawal_at is null` — the queue; `(decided_by_admin_id, decided_at)` — reviewer reports.
+`CHECK ((decision = 'rejected') = (reason_code is not null))`. Decision columns fill once. Indexes: `unique (contribution_id, round)`; `unique (contribution_id)` where all three closing columns are null — one open round; `(submitted_at, id)` with the same condition — the queue; `(decided_by_admin_id, decided_at)` — reviewer reports.
 
 ### `duplicate_flag` [I]
 
@@ -480,7 +481,7 @@ River creates and migrates its own tables (`river_job`, `river_leader`, `river_q
 | One username per person, any case | `member (lower(username))` unique |
 | Target month changed by the member at most once a year | Partial unique index on `target_change` |
 | One membership per member per year | `membership_period (member_id, cohort_id)` unique |
-| Same file never uploaded twice by a member | `evidence (member_id, sha256)` unique |
+| Same file never uploaded twice by a member | `evidence (member_id, sha256)` unique while we hold the file |
 | A file proves only its owner's contributions | Composite FKs on `contribution_evidence_link` |
 | One open review round per contribution | Partial unique index on `review` |
 | A rejection always has a reason | `CHECK` on `review` |

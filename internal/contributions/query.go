@@ -46,8 +46,8 @@ func (s *Service) Get(ctx context.Context, memberID, id string) (Contribution, e
 	return list[0], nil
 }
 
-// decorate adds current files and rejection reasons, in two queries for
-// the whole page.
+// decorate adds current files, rejection reasons and reviewer fixes, in three queries
+// for the whole page.
 func (s *Service) decorate(ctx context.Context, list []Contribution) error {
 	if len(list) == 0 {
 		return nil
@@ -100,7 +100,34 @@ func (s *Service) decorate(ctx context.Context, list []Contribution) error {
 		rej.Label, rej.Note = deref(label), deref(note)
 		list[at[cid]].Rejection = &rej
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	rows, err = s.db.Query(ctx,
+		`SELECT v.contribution_id, ARRAY(SELECT k FROM jsonb_object_keys(v.changes) k ORDER BY k), v.reason_note
+		 FROM contribution_revision v JOIN contribution c ON c.id = v.contribution_id
+		 WHERE v.contribution_id = ANY($1::uuid[]) AND v.kind = 'typo_fixed' AND c.status = 'approved'`, ids)
+	if err != nil {
+		return err
+	}
+	var (
+		cid    string
+		fields []string
+		reason *string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&cid, &fields, &reason}, func() error {
+		fix := &ReviewerFix{Reason: deref(reason)}
+		for _, f := range fields {
+			if f == "amountMinor" {
+				f = "amount" // the field's name in the API
+			}
+			fix.Fields = append(fix.Fields, f)
+		}
+		list[at[cid]].Fix = fix
+		return nil
+	})
+	return err
 }
 
 // Filter narrows the history.
@@ -147,7 +174,7 @@ func (s *Service) List(ctx context.Context, memberID string, f Filter) (Page, er
 	case "amount_asc":
 		col, dir = byAmount, asc
 	default:
-		return Page{}, httpx.Validation("Unknown sort", httpx.FieldError{Field: "sort", Code: "not_allowed"})
+		return Page{}, httpx.Validation("Unknown sort", httpx.FieldError{Field: "sort", Code: codeNotAllowed})
 	}
 
 	where := []string{"member_id = $1"}

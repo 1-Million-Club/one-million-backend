@@ -61,21 +61,45 @@ func diff(before, after Fields) map[string]any {
 	return out
 }
 
-// revise writes one contribution_revision row by the member.
-func (s *Service) revise(ctx context.Context, tx pgx.Tx, memberID, contributionID, kind, statusAfter string,
-	reviewID *int64, changes map[string]any) error {
-	if changes == nil {
-		changes = map[string]any{}
+// revision is one contribution_revision row. Exactly one of MemberID and
+// AdminID says who did it.
+type revision struct {
+	ContributionID                      string
+	Kind                                string
+	StatusAfter                         string
+	ReviewID                            *int64
+	Changes                             map[string]any
+	MemberID, AdminID                   string
+	ReasonCode, ReasonLabel, ReasonNote string
+}
+
+func (s *Service) write(ctx context.Context, tx pgx.Tx, r revision) error {
+	if r.Changes == nil {
+		r.Changes = map[string]any{}
 	}
-	body, err := json.Marshal(changes)
+	body, err := json.Marshal(r.Changes)
 	if err != nil {
 		return err
 	}
+	actor := "member"
+	if r.AdminID != "" {
+		actor = "admin"
+	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO contribution_revision (contribution_id, kind, status_after, review_id, changes, actor_kind, by_member_id, created_at)
-		 VALUES ($1, $2, $3, $4, $5, 'member', $6, $7)`,
-		contributionID, kind, statusAfter, reviewID, body, memberID, s.now())
+		`INSERT INTO contribution_revision (contribution_id, kind, status_after, review_id, changes, actor_kind,
+		                                    by_member_id, by_admin_id, reason_code, reason_label, reason_note, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		r.ContributionID, r.Kind, r.StatusAfter, r.ReviewID, body, actor, nullable(r.MemberID), nullable(r.AdminID),
+		nullable(r.ReasonCode), nullable(r.ReasonLabel), nullable(r.ReasonNote), s.now())
 	return err
+}
+
+// revise writes one contribution_revision row by the member.
+func (s *Service) revise(ctx context.Context, tx pgx.Tx, memberID, contributionID, kind, statusAfter string,
+	reviewID *int64, changes map[string]any) error {
+	return s.write(ctx, tx, revision{
+		ContributionID: contributionID, Kind: kind, StatusAfter: statusAfter, ReviewID: reviewID, Changes: changes, MemberID: memberID,
+	})
 }
 
 // openRound opens the next review round with the values as submitted, and
