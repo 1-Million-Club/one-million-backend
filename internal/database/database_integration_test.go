@@ -156,7 +156,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 11; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -548,5 +548,149 @@ func TestAdminSession_Rules(t *testing.T) {
 		mustFail(t, err, "stays revoked")
 		_, err = pool.Exec(ctx(t), `DELETE FROM admin_session WHERE id = $1`, session)
 		mustFail(t, err, "cannot be deleted")
+	})
+}
+
+func TestTargetChange_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+	insert := func(kind string, old, next any, year int) error {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO target_change (member_id, kind, old_month, new_month, change_year, actor_kind, by_member_id)
+			 VALUES ($1, $2, $3, $4, $5, 'member', $1)`, member, kind, old, next, year)
+		return err
+	}
+
+	t.Run("months are the 1st", func(t *testing.T) {
+		mustFail(t, insert("first_set", nil, "2040-06-15", 2027), "target_change_new_month_check")
+	})
+
+	t.Run("only a first set has no old month", func(t *testing.T) {
+		mustFail(t, insert("change", nil, "2040-06-01", 2027), "target_change_first_set_check")
+		mustFail(t, insert("first_set", "2040-01-01", "2040-06-01", 2027), "target_change_first_set_check")
+	})
+
+	t.Run("a member changes it once a year", func(t *testing.T) {
+		if err := insert("first_set", nil, "2040-06-01", 2027); err != nil {
+			t.Fatal(err)
+		}
+		if err := insert("change", "2040-06-01", "2041-06-01", 2027); err != nil {
+			t.Fatal(err)
+		}
+		mustFail(t, insert("change", "2041-06-01", "2042-06-01", 2027), "target_change_once_a_year")
+		if err := insert("change", "2041-06-01", "2042-06-01", 2028); err != nil {
+			t.Fatalf("next year's change: %v", err)
+		}
+	})
+
+	t.Run("the log is insert-only", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE target_change SET new_month = '2050-01-01' WHERE member_id = $1`, member)
+		mustFail(t, err, "insert-only")
+		_, err = pool.Exec(ctx(t), `DELETE FROM target_change WHERE member_id = $1`, member)
+		mustFail(t, err, "insert-only")
+	})
+}
+
+func TestEvidenceAndReview_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	alice, bob := newMember(t, pool), newMember(t, pool)
+	newEvidence := func(member string, hash byte) string {
+		t.Helper()
+		var id string
+		if err := pool.QueryRow(ctx(t),
+			`INSERT INTO evidence (member_id, mime_type, size_bytes, sha256) VALUES ($1, 'image/jpeg', 1000, $2) RETURNING id`,
+			member, append(make([]byte, 31), hash)).Scan(&id); err != nil {
+			t.Fatalf("inserting evidence: %v", err)
+		}
+		return id
+	}
+	link := func(contribution, evidence, member string) error {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO contribution_evidence_link (contribution_id, evidence_id, member_id, actor_kind, by_member_id)
+			 VALUES ($1, $2, $3, 'member', $3)`, contribution, evidence, member)
+		return err
+	}
+
+	t.Run("the same member can't upload the same file twice", func(t *testing.T) {
+		newEvidence(alice, 1)
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO evidence (member_id, mime_type, size_bytes, sha256) VALUES ($1, 'image/png', 5, $2)`,
+			alice, append(make([]byte, 31), 1))
+		mustFail(t, err, "evidence_member_sha256_key")
+		newEvidence(bob, 1) // another member's identical file is fine
+	})
+
+	t.Run("a file can't prove another member's contribution", func(t *testing.T) {
+		bobsFile := newEvidence(bob, 2)
+		alicesEntry := newContribution(t, pool, alice)
+		mustFail(t, link(alicesEntry, bobsFile, alice), "contribution_evidence_link_evidence_fkey")
+		mustFail(t, link(alicesEntry, bobsFile, bob), "contribution_evidence_link_contribution_fkey")
+	})
+
+	t.Run("a replaced file stays replaced", func(t *testing.T) {
+		file, entry := newEvidence(alice, 3), newContribution(t, pool, alice)
+		if err := link(entry, file, alice); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx(t), `UPDATE contribution_evidence_link SET is_current = false WHERE evidence_id = $1`, file); err != nil {
+			t.Fatal(err)
+		}
+		_, err := pool.Exec(ctx(t), `UPDATE contribution_evidence_link SET is_current = true WHERE evidence_id = $1`, file)
+		mustFail(t, err, "stays replaced")
+	})
+
+	openRound := func(entry string, round int) (int64, error) {
+		var id int64
+		err := pool.QueryRow(ctx(t),
+			`INSERT INTO review (contribution_id, round, submitted_type, submitted_amount_minor, submitted_currency_code, submitted_contribution_date)
+			 VALUES ($1, $2, 'savings', 150000, 'GHS', '2027-01-03') RETURNING id`, entry, round).Scan(&id)
+		return id, err
+	}
+
+	t.Run("one open round per contribution", func(t *testing.T) {
+		entry := newContribution(t, pool, alice)
+		if _, err := openRound(entry, 1); err != nil {
+			t.Fatal(err)
+		}
+		_, err := openRound(entry, 2)
+		mustFail(t, err, "review_open_key")
+	})
+
+	t.Run("a rejection needs a reason, and a closed round is fixed", func(t *testing.T) {
+		var admin string
+		if err := pool.QueryRow(ctx(t),
+			`INSERT INTO admin_user (email, name) VALUES ('rules@example.com', 'Rules Reviewer') RETURNING id`).Scan(&admin); err != nil {
+			t.Fatal(err)
+		}
+		round, err := openRound(newContribution(t, pool, alice), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx(t),
+			`UPDATE review SET decision = 'rejected', decided_at = now(), decided_by_admin_id = $2 WHERE id = $1`, round, admin)
+		mustFail(t, err, "review_reason_check")
+		if _, err = pool.Exec(ctx(t),
+			`UPDATE review SET decision = 'rejected', decided_at = now(), decided_by_admin_id = $2, reason_code = 'unreadable' WHERE id = $1`,
+			round, admin); err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx(t), `UPDATE review SET reason_code = 'duplicate' WHERE id = $1`, round)
+		mustFail(t, err, "closed round")
+	})
+
+	t.Run("one idempotency key per sender and route", func(t *testing.T) {
+		insert := func(member string) error {
+			_, err := pool.Exec(ctx(t),
+				`INSERT INTO idempotency_record (key, actor_kind, by_member_id, route, request_hash)
+				 VALUES ('0193f0a0-0000-7000-8000-0000000000aa', 'member', $1, 'POST /contributions', '\x01')`, member)
+			return err
+		}
+		if err := insert(alice); err != nil {
+			t.Fatal(err)
+		}
+		mustFail(t, insert(alice), "idempotency_record_key")
+		if err := insert(bob); err != nil {
+			t.Errorf("another member's same key: %v", err)
+		}
 	})
 }

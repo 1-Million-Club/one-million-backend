@@ -22,7 +22,21 @@ type Config struct {
 	HTTP     HTTPConfig
 	DB       DBConfig
 	Auth     AuthConfig
+	Storage  StorageConfig
 }
+
+// StorageConfig is the Cloudflare R2 bucket for proof files. With no
+// account or endpoint set, the API runs without file uploads.
+type StorageConfig struct {
+	AccountID       string
+	AccessKeyID     string
+	SecretAccessKey string
+	Bucket          string
+	Endpoint        string // optional; for a local S3-compatible server
+}
+
+// Enabled reports whether a bucket is configured.
+func (s StorageConfig) Enabled() bool { return s.AccountID != "" || s.Endpoint != "" }
 
 // AuthConfig holds sign-in secrets and settings. Only `serve` needs them,
 // so they're checked by ValidateForServe, not Load.
@@ -56,6 +70,9 @@ func (c *Config) ValidateForServe() error {
 	}
 	if len(c.Auth.HashSecret) < minSecretBytes {
 		errs = append(errs, fmt.Errorf("AUTH_HASH_SECRET must be at least %d bytes", minSecretBytes))
+	}
+	if s := c.Storage; s.Enabled() && (s.AccessKeyID == "" || s.SecretAccessKey == "" || s.Bucket == "") {
+		errs = append(errs, errors.New("R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required with R2_ACCOUNT_ID"))
 	}
 	if c.Auth.GoogleClientID == "" && c.Env != EnvDevelopment {
 		errs = append(errs, errors.New("GOOGLE_CLIENT_ID is required outside development"))
@@ -170,10 +187,18 @@ func Load() (*Config, error) {
 		},
 	}
 
+	storageCfg := StorageConfig{
+		AccountID:       os.Getenv("R2_ACCOUNT_ID"),
+		AccessKeyID:     os.Getenv("R2_ACCESS_KEY_ID"),
+		SecretAccessKey: os.Getenv("R2_SECRET_ACCESS_KEY"),
+		Bucket:          os.Getenv("R2_BUCKET"),
+		Endpoint:        os.Getenv("R2_ENDPOINT"),
+	}
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("loading config: %w", errors.Join(errs...))
 	}
-	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db, Auth: authCfg}, nil
+	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db, Auth: authCfg, Storage: storageCfg}, nil
 }
 
 func envOr(key, fallback string) string {
