@@ -22,6 +22,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/1-Million-Club/one-million-backend/internal/adminauth"
 	"github.com/1-Million-Club/one-million-backend/internal/config"
 	"github.com/1-Million-Club/one-million-backend/internal/database"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
@@ -33,7 +34,10 @@ const usage = `usage:
   onemc serve
   onemc migrate up|down|status|version
   onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
-  onemc import backfill [--dry-run] [--year 2026] <sheet.csv>`
+  onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
+  onemc admin add <email> <name>
+  onemc admin remove <email>
+  onemc admin list`
 
 func main() { os.Exit(realMain()) }
 
@@ -70,6 +74,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		slog.Info("migrate finished", "command", args[1])
 		return nil
+	case "admin":
+		return adminCommand(ctx, cfg, args[1:], out)
 	case "import":
 		switch args[1] {
 		case "members":
@@ -220,6 +226,42 @@ func printProblems(out io.Writer, title string, problems []importer.Problem) {
 }
 
 // serve runs the API until SIGINT or SIGTERM, then drains in-flight requests.
+// adminCommand manages the reviewer list.
+func adminCommand(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	switch {
+	case args[0] == "add" && len(args) == 3:
+		if err := adminauth.AddReviewer(ctx, pool, args[1], args[2]); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Added %s. They can sign in with the Google account for that email.\n", args[1])
+	case args[0] == "remove" && len(args) == 2:
+		if err := adminauth.RemoveReviewer(ctx, pool, args[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Removed %s. Their sessions have ended.\n", args[1])
+	case args[0] == "list" && len(args) == 1:
+		list, err := adminauth.ListReviewers(ctx, pool)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "EMAIL\tNAME\tACTIVE\tSIGNED IN BEFORE\tADDED")
+		for _, r := range list {
+			fmt.Fprintf(tw, "%s\t%s\t%t\t%t\t%s\n", r.Email, r.Name, r.Active, r.SignedInAt, r.AddedAt.Format("2006-01-02"))
+		}
+		_ = tw.Flush()
+	default:
+		return errors.New(usage)
+	}
+	return nil
+}
+
 func otpSender(cfg *config.Config) (identity.Sender, error) {
 	switch cfg.Auth.OTPSender {
 	case "log":
@@ -261,12 +303,25 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		HashSecret:  cfg.Auth.HashSecret,
 		Logger:      slog.Default(),
 	})
-	handler, err := server.New(server.Deps{
-		Logger:     slog.Default(),
+	if cfg.Auth.GoogleClientID == "" {
+		slog.Warn("GOOGLE_CLIENT_ID is empty: reviewers can't sign in")
+	}
+	admins := adminauth.NewService(adminauth.Options{
 		DB:         pool,
-		App:        server.AppHandlers{Handlers: identity.NewHandlers(ids)},
-		Auth:       ids,
-		TrustProxy: cfg.Auth.TrustProxy,
+		Google:     adminauth.GoogleVerifier{ClientID: cfg.Auth.GoogleClientID},
+		HashSecret: cfg.Auth.HashSecret,
+		Logger:     slog.Default(),
+	})
+	secureCookies := cfg.Env != config.EnvDevelopment
+	handler, err := server.New(server.Deps{
+		Logger:        slog.Default(),
+		DB:            pool,
+		App:           server.AppHandlers{Handlers: identity.NewHandlers(ids)},
+		Auth:          ids,
+		Admin:         server.AdminHandlers{Handlers: adminauth.NewHandlers(admins, secureCookies)},
+		AdminAuth:     admins,
+		SecureCookies: secureCookies,
+		TrustProxy:    cfg.Auth.TrustProxy,
 	})
 	if err != nil {
 		return err

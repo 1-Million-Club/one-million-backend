@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// EnvDevelopment is APP_ENV on a developer's machine. Some checks relax there.
+const EnvDevelopment = "development"
+
 // Config is the full application configuration.
 type Config struct {
 	Env      string // development, staging or production
@@ -29,6 +32,9 @@ type AuthConfig struct {
 	OTPSender   string // "log" (development only) or "zend"
 	TrustProxy  bool   // take the client IP from X-Real-Ip (set by Traefik)
 	Zend        ZendConfig
+	// GoogleClientID is the OAuth client ID of the review web. ID tokens
+	// must be issued for it.
+	GoogleClientID string
 }
 
 // ZendConfig is for OTP_SENDER=zend. Zend only delivers; we make the codes.
@@ -51,9 +57,12 @@ func (c *Config) ValidateForServe() error {
 	if len(c.Auth.HashSecret) < minSecretBytes {
 		errs = append(errs, fmt.Errorf("AUTH_HASH_SECRET must be at least %d bytes", minSecretBytes))
 	}
+	if c.Auth.GoogleClientID == "" && c.Env != EnvDevelopment {
+		errs = append(errs, errors.New("GOOGLE_CLIENT_ID is required outside development"))
+	}
 	switch c.Auth.OTPSender {
 	case "log":
-		if c.Env != "development" {
+		if c.Env != EnvDevelopment {
 			errs = append(errs, errors.New("OTP_SENDER=log prints codes to the log and is only allowed in development"))
 		}
 	case "zend":
@@ -129,9 +138,9 @@ func Load() (*Config, error) {
 	db.ConnMaxLifetime = durationOr("DB_CONN_MAX_LIFETIME", 30*time.Minute, &errs)
 	db.AcquireTimeout = durationOr("DB_ACQUIRE_TIMEOUT", 5*time.Second, &errs)
 
-	env := envOr("APP_ENV", "development")
+	env := envOr("APP_ENV", EnvDevelopment)
 	switch env {
-	case "development", "staging", "production":
+	case EnvDevelopment, "staging", "production":
 	default:
 		errs = append(errs, fmt.Errorf("APP_ENV must be development, staging or production, not %q", env))
 	}
@@ -147,10 +156,11 @@ func Load() (*Config, error) {
 	}
 
 	authCfg := AuthConfig{
-		TokenSecret: []byte(os.Getenv("AUTH_TOKEN_SECRET")),
-		HashSecret:  []byte(os.Getenv("AUTH_HASH_SECRET")),
-		OTPSender:   envOr("OTP_SENDER", "log"),
-		TrustProxy:  envOr("TRUST_PROXY", "false") == "true",
+		TokenSecret:    []byte(os.Getenv("AUTH_TOKEN_SECRET")),
+		HashSecret:     []byte(os.Getenv("AUTH_HASH_SECRET")),
+		OTPSender:      envOr("OTP_SENDER", "log"),
+		TrustProxy:     envOr("TRUST_PROXY", "false") == "true",
+		GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"),
 		Zend: ZendConfig{
 			APIKey:             os.Getenv("ZEND_API_KEY"),
 			BaseURL:            envOr("ZEND_BASE_URL", "https://api.tryzend.com"),

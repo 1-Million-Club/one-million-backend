@@ -12,10 +12,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/1-Million-Club/one-million-backend/internal/adminauth"
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 )
+
+// fakeAdminAuth accepts the cookie "good-cookie".
+type fakeAdminAuth struct{}
+
+func (fakeAdminAuth) Authenticate(_ context.Context, token string, _ adminauth.Client) (adminauth.Admin, error) {
+	if token != "good-cookie" {
+		return adminauth.Admin{}, adminauth.ErrUnauthorized
+	}
+	return adminauth.Admin{ID: "0193f0a0-0000-7000-8000-000000000001", Email: "reviewer@example.com", Name: "Test Reviewer", Role: "reviewer"}, nil
+}
 
 // fakeAuth accepts "member-token" as a member and "claim-token" as a claim.
 type fakeAuth struct{}
@@ -195,8 +206,8 @@ func TestAPI_Errors(t *testing.T) {
 	})
 
 	t.Run("admin routes are mounted", func(t *testing.T) {
-		rec := do(t, h, http.MethodGet, "/admin/v1/review-queue", "")
-		if rec.Code != http.StatusNotImplemented {
+		rec := doAs(t, h, "", http.MethodGet, "/admin/v1/review-queue", "")
+		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 		}
 	})
@@ -259,4 +270,58 @@ func TestAPI_Tokens(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAdmin_Cookies(t *testing.T) {
+	h, _ := newServer(t, server.Deps{
+		AdminAuth: fakeAdminAuth{},
+		Admin:     server.AdminHandlers{Handlers: adminauth.NewHandlers(nil, false)},
+	})
+
+	send := func(t *testing.T, cookie, token, method, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: adminauth.CookieName, Value: cookie})
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	cases := []struct {
+		name, cookie, token string
+		want                int
+		code                string
+	}{
+		{"no cookie", "", "", http.StatusUnauthorized, "unauthorized"},
+		{"a member's app token", "", "member-token", http.StatusForbidden, "forbidden"},
+		{"a dead cookie", "old-cookie", "", http.StatusUnauthorized, "unauthorized"},
+		{"a good cookie", "good-cookie", "", http.StatusNotImplemented, "not_implemented"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := send(t, c.cookie, c.token, http.MethodGet, "/admin/v1/review-queue")
+			if rec.Code != c.want || decodeError(t, rec).Code != c.code {
+				t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("a dead cookie is cleared", func(t *testing.T) {
+		rec := send(t, "old-cookie", "", http.MethodGet, "/admin/v1/me")
+		if sc := rec.Header().Get("Set-Cookie"); !strings.Contains(sc, adminauth.CookieName+"=;") || !strings.Contains(sc, "Max-Age=0") {
+			t.Errorf("Set-Cookie = %q", sc)
+		}
+	})
+
+	t.Run("me returns the reviewer", func(t *testing.T) {
+		rec := send(t, "good-cookie", "", http.MethodGet, "/admin/v1/me")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"role":"reviewer"`) {
+			t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+		}
+	})
 }
