@@ -38,4 +38,6 @@ type Store interface {
 	Head(ctx context.Context, key string) (Object, error)
 	// Open reads the object.
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
+	// Delete removes the object. One that's already gone is not an error.
+	Delete(ctx context.Context, key string) error
 }

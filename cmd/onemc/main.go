@@ -28,6 +28,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/database"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
+	"github.com/1-Million-Club/one-million-backend/internal/jobs"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
@@ -331,19 +332,21 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	} else {
 		slog.Warn("R2_ACCOUNT_ID is empty: proof uploads are off")
 	}
+	contribs := contributions.NewService(contributions.Options{DB: pool, Store: store, Logger: slog.Default()})
 	secureCookies := cfg.Env != config.EnvDevelopment
 	handler, err := server.New(server.Deps{
 		Logger: slog.Default(),
 		DB:     pool,
 		App: server.AppHandlers{
-			IdentityHandlers: identity.NewHandlers(ids),
-			MembersHandlers:  members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
-			ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{
-				DB: pool, Store: store, Logger: slog.Default(),
-			})),
+			IdentityHandlers:      identity.NewHandlers(ids),
+			MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
+			ContributionsHandlers: contributions.NewHandlers(contribs),
 		},
-		Auth:          ids,
-		Admin:         server.AdminHandlers{Handlers: adminauth.NewHandlers(admins, secureCookies)},
+		Auth: ids,
+		Admin: server.AdminHandlers{
+			Handlers:       adminauth.NewHandlers(admins, secureCookies),
+			ReviewHandlers: contributions.NewReviewHandlers(contribs),
+		},
 		AdminAuth:     admins,
 		SecureCookies: secureCookies,
 		TrustProxy:    cfg.Auth.TrustProxy,
@@ -360,6 +363,15 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		MaxHeaderBytes:    32 << 10,
+	}
+
+	// Not tied to ctx: a running job gets to finish during shutdown.
+	worker, err := jobs.New(pool, contribs, slog.Default())
+	if err != nil {
+		return err
+	}
+	if err := worker.Start(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("starting jobs (has `migrate up` run?): %w", err)
 	}
 
 	errCh := make(chan error, 1)
@@ -380,7 +392,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	slog.Info("shutting down", "timeout", cfg.HTTP.ShutdownTimeout.String())
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := errors.Join(srv.Shutdown(shutdownCtx), worker.Stop(shutdownCtx)); err != nil {
 		return fmt.Errorf("shutting down: %w", err)
 	}
 	slog.Info("stopped")

@@ -146,3 +146,11 @@ func (r *R2) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	}
 	return out.Body, nil
 }
+
+// Delete removes the object. S3 deletes succeed when the key doesn't exist.
+func (r *R2) Delete(ctx context.Context, key string) error {
+	if _, err := r.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(r.bucket), Key: aws.String(key)}); err != nil && !notFound(err) {
+		return fmt.Errorf("storage: delete: %w", err)
+	}
+	return nil
+}
