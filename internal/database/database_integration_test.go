@@ -156,7 +156,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 10; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -548,5 +548,45 @@ func TestAdminSession_Rules(t *testing.T) {
 		mustFail(t, err, "stays revoked")
 		_, err = pool.Exec(ctx(t), `DELETE FROM admin_session WHERE id = $1`, session)
 		mustFail(t, err, "cannot be deleted")
+	})
+}
+
+func TestTargetChange_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	member := newMember(t, pool)
+	insert := func(kind string, old, next any, year int) error {
+		_, err := pool.Exec(ctx(t),
+			`INSERT INTO target_change (member_id, kind, old_month, new_month, change_year, actor_kind, by_member_id)
+			 VALUES ($1, $2, $3, $4, $5, 'member', $1)`, member, kind, old, next, year)
+		return err
+	}
+
+	t.Run("months are the 1st", func(t *testing.T) {
+		mustFail(t, insert("first_set", nil, "2040-06-15", 2027), "target_change_new_month_check")
+	})
+
+	t.Run("only a first set has no old month", func(t *testing.T) {
+		mustFail(t, insert("change", nil, "2040-06-01", 2027), "target_change_first_set_check")
+		mustFail(t, insert("first_set", "2040-01-01", "2040-06-01", 2027), "target_change_first_set_check")
+	})
+
+	t.Run("a member changes it once a year", func(t *testing.T) {
+		if err := insert("first_set", nil, "2040-06-01", 2027); err != nil {
+			t.Fatal(err)
+		}
+		if err := insert("change", "2040-06-01", "2041-06-01", 2027); err != nil {
+			t.Fatal(err)
+		}
+		mustFail(t, insert("change", "2041-06-01", "2042-06-01", 2027), "target_change_once_a_year")
+		if err := insert("change", "2041-06-01", "2042-06-01", 2028); err != nil {
+			t.Fatalf("next year's change: %v", err)
+		}
+	})
+
+	t.Run("the log is insert-only", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE target_change SET new_month = '2050-01-01' WHERE member_id = $1`, member)
+		mustFail(t, err, "insert-only")
+		_, err = pool.Exec(ctx(t), `DELETE FROM target_change WHERE member_id = $1`, member)
+		mustFail(t, err, "insert-only")
 	})
 }
