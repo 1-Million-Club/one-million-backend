@@ -106,6 +106,12 @@ func TestR2_AgainstS3Server(t *testing.T) {
 		}
 	})
 
+	t.Run("the link can't replace the file once it's there", func(t *testing.T) {
+		if code := put(t, p, file); code < 400 {
+			t.Errorf("status %d, want a refusal", code)
+		}
+	})
+
 	t.Run("a missing object is ErrNotFound", func(t *testing.T) {
 		if _, err := store.Head(ctx, key+"-missing"); !errors.Is(err, storage.ErrNotFound) {
 			t.Errorf("got %v", err)

@@ -39,8 +39,8 @@ func NewR2(c R2Config) (*R2, error) {
 	if c.Bucket == "" || c.AccessKeyID == "" || c.SecretAccessKey == "" {
 		return nil, errors.New("storage: bucket, access key and secret are required")
 	}
-	endpoint := c.Endpoint
-	if endpoint == "" {
+	endpoint, custom := c.Endpoint, c.Endpoint != ""
+	if !custom {
 		if c.AccountID == "" {
 			return nil, errors.New("storage: an account ID or endpoint is required")
 		}
@@ -50,7 +50,9 @@ func NewR2(c R2Config) (*R2, error) {
 		Region:       "auto",
 		BaseEndpoint: aws.String(endpoint),
 		Credentials:  credentials.NewStaticCredentialsProvider(c.AccessKeyID, c.SecretAccessKey, ""),
-		UsePathStyle: true,
+		// R2's own endpoint uses virtual-hosted addresses, as in Cloudflare's
+		// Go example. Custom endpoints (local test servers) need path style.
+		UsePathStyle: custom,
 		// We send our own SHA-256; don't let the SDK add a CRC to presigned links.
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
@@ -69,8 +71,11 @@ func headers(h http.Header) map[string]string {
 	return out
 }
 
-// PresignPut signs Content-Type, Content-Length and x-amz-checksum-sha256,
-// so the upload must be exactly the file the app described.
+// PresignPut signs Content-Type, Content-Length, x-amz-checksum-sha256 and
+// If-None-Match: *. R2 documents enforcing the type; the others are signed
+// too, and If-None-Match stops a reused link from replacing a file after
+// we've checked it. The server still checks size and hash itself before a
+// file is attached, since R2 doesn't document enforcing them.
 func (r *R2) PresignPut(ctx context.Context, key, contentType string, size int64, sha256 []byte, ttl time.Duration) (Presigned, error) {
 	req, err := r.presign.PresignPutObject(ctx, &s3.PutObjectInput{
 		Bucket:            aws.String(r.bucket),
@@ -79,6 +84,7 @@ func (r *R2) PresignPut(ctx context.Context, key, contentType string, size int64
 		ContentLength:     aws.Int64(size),
 		ChecksumAlgorithm: types.ChecksumAlgorithmSha256,
 		ChecksumSHA256:    aws.String(base64.StdEncoding.EncodeToString(sha256)),
+		IfNoneMatch:       aws.String("*"),
 	}, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return Presigned{}, fmt.Errorf("storage: presigning upload: %w", err)
