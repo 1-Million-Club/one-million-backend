@@ -86,7 +86,8 @@ func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 	return err
 }
 
-// ProgressCheckArgs compares stored progress with a fresh sum (DB-18).
+// ProgressCheckArgs opens the year for members who need it, then compares
+// stored progress with a fresh sum (DB-18).
 type ProgressCheckArgs struct{}
 
 // Kind names the job.
@@ -103,6 +104,14 @@ type progressWorker struct {
 
 // Work runs the job.
 func (w *progressWorker) Work(ctx context.Context, _ *river.Job[ProgressCheckArgs]) error {
+	now := time.Now()
+	opened, err := progress.OpenYear(ctx, w.db, now.In(members.Accra).Year(), now)
+	if err != nil {
+		return err
+	}
+	if opened > 0 {
+		w.log.InfoContext(ctx, "member progress opened for the year", "members", opened)
+	}
 	found, err := progress.Check(ctx, w.db)
 	if err != nil {
 		return err
