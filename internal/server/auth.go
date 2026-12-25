@@ -12,6 +12,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/api/adminapi"
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
+	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
 
@@ -79,9 +80,19 @@ func requireAdmin(auth AdminAuthenticator, kinds map[string]access, secure bool)
 // embedded at the top level; anything not built yet falls through to the
 // deeper StrictUnimplemented and answers 501.
 type AppHandlers struct {
-	*identity.Handlers
+	*IdentityHandlers
+	*MembersHandlers
 	unbuiltApp
 }
+
+// Each module calls its type Handlers, so each gets a name here to be
+// embedded in AppHandlers.
+type (
+	// IdentityHandlers serve sign-in and the claim step.
+	IdentityHandlers = identity.Handlers
+	// MembersHandlers serve the member's own settings.
+	MembersHandlers = members.Handlers
+)
 
 type unbuiltApp struct{ appapi.StrictUnimplemented }
 

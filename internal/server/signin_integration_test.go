@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
+	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
@@ -25,7 +26,10 @@ func TestSignInOverHTTP(t *testing.T) {
 		DB: pool, Sender: sender,
 		TokenSecret: []byte(strings.Repeat("t", 32)), HashSecret: []byte(strings.Repeat("h", 32)),
 	})
-	h, logs := newServer(t, server.Deps{DB: pool, Auth: ids, App: server.AppHandlers{Handlers: identity.NewHandlers(ids)}})
+	h, logs := newServer(t, server.Deps{DB: pool, Auth: ids, App: server.AppHandlers{
+		IdentityHandlers: identity.NewHandlers(ids),
+		MembersHandlers:  members.NewHandlers(members.NewService(members.Options{DB: pool})),
+	}})
 
 	decode := func(t *testing.T, body []byte, v any) {
 		t.Helper()
@@ -68,6 +72,15 @@ func TestSignInOverHTTP(t *testing.T) {
 	// /me isn't built yet: a 501 means the token got past the auth check.
 	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me", ""); rec.Code != http.StatusNotImplemented {
 		t.Fatalf("me: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doAs(t, h, sess.AccessToken, http.MethodPut, "/api/v1/me/target", `{"targetMonth":"2040-06"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"targetMonth":"2040-06"`) ||
+		!strings.Contains(rec.Body.String(), `"amountMinor":100000000`) {
+		t.Fatalf("set target: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPut, "/api/v1/me/target", `{"targetMonth":"2040-6"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad month: %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = doAs(t, h, "", http.MethodPost, "/api/v1/auth/token-refreshes", `{"refreshToken":"`+sess.RefreshToken+`"}`)

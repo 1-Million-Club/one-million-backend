@@ -27,6 +27,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/database"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
+	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 )
 
@@ -314,9 +315,12 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	})
 	secureCookies := cfg.Env != config.EnvDevelopment
 	handler, err := server.New(server.Deps{
-		Logger:        slog.Default(),
-		DB:            pool,
-		App:           server.AppHandlers{Handlers: identity.NewHandlers(ids)},
+		Logger: slog.Default(),
+		DB:     pool,
+		App: server.AppHandlers{
+			IdentityHandlers: identity.NewHandlers(ids),
+			MembersHandlers:  members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
+		},
 		Auth:          ids,
 		Admin:         server.AdminHandlers{Handlers: adminauth.NewHandlers(admins, secureCookies)},
 		AdminAuth:     admins,
