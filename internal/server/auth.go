@@ -3,13 +3,77 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/1-Million-Club/one-million-backend/internal/adminauth"
+	"github.com/1-Million-Club/one-million-backend/internal/api/adminapi"
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
+	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
+
+// AdminHandlers joins the built admin handlers, the same way as AppHandlers.
+type AdminHandlers struct {
+	*adminauth.Handlers
+	unbuiltAdmin
+}
+
+type unbuiltAdmin struct{ adminapi.StrictUnimplemented }
+
+var _ adminapi.StrictServerInterface = AdminHandlers{}
+
+// AdminAuthenticator checks a reviewer's session cookie.
+type AdminAuthenticator interface {
+	Authenticate(ctx context.Context, token string, c adminauth.Client) (adminauth.Admin, error)
+}
+
+const kindAdmin = "admin"
+
+// requireAdmin checks the session cookie on every admin operation the spec
+// doesn't mark public. A request carrying a bearer token instead (a member's
+// app token) gets 403. A dead cookie is cleared, and so is the cookie on sign-out.
+func requireAdmin(auth AdminAuthenticator, kinds map[string]access, secure bool) adminapi.StrictMiddlewareFunc {
+	return func(next adminapi.StrictHandlerFunc, operationID string) adminapi.StrictHandlerFunc {
+		want, known := kinds[strings.ToLower(operationID)]
+		signOut := strings.EqualFold(operationID, "signOut")
+		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
+			client := adminauth.Client{IP: httpx.ClientIP(ctx), UserAgent: r.UserAgent()}
+			ctx = adminauth.WithClient(ctx, client)
+			if !known {
+				return nil, adminauth.ErrUnauthorized
+			}
+			if want.public {
+				return next(ctx, w, r, req)
+			}
+			if !slices.Contains(want.kinds, kindAdmin) {
+				return nil, adminauth.ErrUnauthorized
+			}
+			cookie, err := r.Cookie(adminauth.CookieName)
+			if err != nil || cookie.Value == "" {
+				if _, ok := bearer(r); ok {
+					return nil, adminauth.ErrForbidden
+				}
+				return nil, adminauth.ErrUnauthorized
+			}
+			if auth == nil {
+				return nil, adminauth.ErrUnauthorized
+			}
+			a, err := auth.Authenticate(ctx, cookie.Value, client)
+			if err != nil {
+				http.SetCookie(w, adminauth.ClearCookie(secure))
+				return nil, err
+			}
+			resp, err := next(adminauth.WithAdmin(ctx, a), w, r, req)
+			if signOut && err == nil {
+				http.SetCookie(w, adminauth.ClearCookie(secure))
+			}
+			return resp, err
+		}
+	}
+}
 
 // AppHandlers joins the built app handlers. Each module's handlers are
 // embedded at the top level; anything not built yet falls through to the
@@ -30,8 +94,9 @@ type Authenticator interface {
 
 // Security scheme names in api/app.yaml, and the token kind each accepts.
 var schemeKinds = map[string]string{
-	"memberToken": identity.KindMember,
-	"claimToken":  identity.KindClaim,
+	"memberToken":  identity.KindMember,
+	"claimToken":   identity.KindClaim,
+	"adminSession": kindAdmin,
 }
 
 // access is what an operation needs: nothing (public), or one of the kinds.

@@ -34,11 +34,14 @@ type Pinger interface {
 
 // Deps are the pieces the router is built from.
 type Deps struct {
-	Logger *slog.Logger
-	DB     Pinger
-	App    appapi.StrictServerInterface
-	Admin  adminapi.StrictServerInterface
-	Auth   Authenticator // checks member and claim tokens
+	Logger    *slog.Logger
+	DB        Pinger
+	App       appapi.StrictServerInterface
+	Admin     adminapi.StrictServerInterface
+	Auth      Authenticator      // checks member and claim tokens
+	AdminAuth AdminAuthenticator // checks reviewer session cookies
+	// SecureCookies marks the admin cookie Secure. Off only for local http.
+	SecureCookies bool
 	// TrustProxy takes the client IP from X-Real-Ip, which Traefik sets.
 	// Leave it off unless a proxy we run is in front.
 	TrustProxy bool
@@ -93,7 +96,9 @@ func New(d Deps) (http.Handler, error) {
 	r.Route(adminPrefix, func(sr chi.Router) {
 		sr.Use(httpx.NoStore, httpx.LimitBody(maxBodyBytes), validate(adminSpec, adminPrefix))
 		adminapi.HandlerWithOptions(
-			adminapi.NewStrictHandlerWithOptions(d.Admin, nil, adminapi.StrictHTTPServerOptions{
+			adminapi.NewStrictHandlerWithOptions(d.Admin, []adminapi.StrictMiddlewareFunc{
+				requireAdmin(d.AdminAuth, tokenKinds(adminSpec), d.SecureCookies),
+			}, adminapi.StrictHTTPServerOptions{
 				RequestErrorHandlerFunc:  requestError,
 				ResponseErrorHandlerFunc: httpx.WriteError,
 			}),

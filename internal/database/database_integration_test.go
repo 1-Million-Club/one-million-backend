@@ -156,7 +156,7 @@ func TestMigrate_DownAndUpAgain(t *testing.T) {
 	pool, cfg := setupTestDB(t)
 	pool.Close()
 
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 9; i++ {
 		if err := database.Migrate(ctx(t), cfg.DSN(), "down"); err != nil {
 			t.Fatalf("down step %d: %v", i+1, err)
 		}
@@ -512,5 +512,41 @@ func TestAuthTables_Rules(t *testing.T) {
 		}
 		_, err := pool.Exec(ctx(t), `UPDATE refresh_token SET used_at = NULL WHERE id = $1`, tok)
 		mustFail(t, err, "stays used")
+	})
+}
+
+func TestAdminSession_Rules(t *testing.T) {
+	pool, _ := setupTestDB(t)
+	var admin string
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO admin_user (email, name) VALUES ('reviewer@example.com', 'Test Reviewer') RETURNING id`).Scan(&admin); err != nil {
+		t.Fatal(err)
+	}
+	var session int64
+	if err := pool.QueryRow(ctx(t),
+		`INSERT INTO admin_session (admin_user_id, token_hash, ip_hash, user_agent_hash, expires_at)
+		 VALUES ($1, '\x01', '\x02', '\x03', now() + interval '8 hours') RETURNING id`, admin).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("the 8-hour end and the sign-in fingerprint never change", func(t *testing.T) {
+		_, err := pool.Exec(ctx(t), `UPDATE admin_session SET expires_at = expires_at + interval '1 hour' WHERE id = $1`, session)
+		mustFail(t, err, "only last_seen_at")
+		_, err = pool.Exec(ctx(t), `UPDATE admin_session SET ip_hash = '\x09' WHERE id = $1`, session)
+		mustFail(t, err, "only last_seen_at")
+		if _, err = pool.Exec(ctx(t), `UPDATE admin_session SET last_seen_at = now() WHERE id = $1`, session); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a revoked session stays revoked and is never deleted", func(t *testing.T) {
+		if _, err := pool.Exec(ctx(t),
+			`UPDATE admin_session SET revoked_at = now(), revoke_reason = 'idle' WHERE id = $1`, session); err != nil {
+			t.Fatal(err)
+		}
+		_, err := pool.Exec(ctx(t), `UPDATE admin_session SET revoked_at = NULL, revoke_reason = NULL WHERE id = $1`, session)
+		mustFail(t, err, "stays revoked")
+		_, err = pool.Exec(ctx(t), `DELETE FROM admin_session WHERE id = $1`, session)
+		mustFail(t, err, "cannot be deleted")
 	})
 }
