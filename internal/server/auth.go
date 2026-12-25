@@ -20,8 +20,12 @@ import (
 // AdminHandlers joins the built admin handlers, the same way as AppHandlers.
 type AdminHandlers struct {
 	*adminauth.Handlers
+	*ReviewHandlers
 	unbuiltAdmin
 }
+
+// ReviewHandlers serve the review queue and decisions.
+type ReviewHandlers = contributions.ReviewHandlers
 
 type unbuiltAdmin struct{ adminapi.StrictUnimplemented }
 

@@ -43,15 +43,23 @@ func (s *Service) CreateUpload(ctx context.Context, memberID, mimeType string, s
 		err := tx.QueryRow(ctx,
 			`SELECT e.id, e.object_key, e.mime_type, e.uploaded_at IS NOT NULL,
 			        EXISTS (SELECT 1 FROM contribution_evidence_link l WHERE l.evidence_id = e.id)
-			 FROM evidence e WHERE e.member_id = $1 AND e.sha256 = $2 FOR UPDATE`, memberID, sum).
+			 FROM evidence e WHERE e.member_id = $1 AND e.sha256 = $2 AND e.deleted_at IS NULL FOR UPDATE`, memberID, sum).
 			Scan(&id, &key, &mime, &uploaded, &linked)
 		switch {
-		case err == nil && (uploaded || linked || key == ""):
-			dup = true
-			return nil
 		case err == nil:
-			return nil // an unfinished upload of the same file: reuse it
+			// An unfinished upload of the same file is reused.
+			dup = uploaded || linked
+			return nil
 		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		// We deleted our copy, but it already proved an approved entry.
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM evidence e
+			   JOIN contribution_evidence_link l ON l.evidence_id = e.id
+			   JOIN contribution c ON c.id = l.contribution_id
+			 WHERE e.member_id = $1 AND e.sha256 = $2 AND e.deleted_at IS NOT NULL AND c.status = 'approved')`,
+			memberID, sum).Scan(&dup); err != nil || dup {
 			return err
 		}
 		u, err := uuid.NewV7()

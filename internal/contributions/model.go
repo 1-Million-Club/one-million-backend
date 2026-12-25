@@ -24,10 +24,14 @@ const (
 	statusApproved  = "approved"
 	statusRejected  = "rejected"
 	statusWithdrawn = "withdrawn"
+	statusVoided    = "voided"
 )
 
 // codeOutOfRange is the field error for a value outside its allowed range.
 const codeOutOfRange = "out_of_range"
+
+// codeNotAllowed is the field error for a value outside a fixed list.
+const codeNotAllowed = "not_allowed"
 
 // Limits.
 const (
@@ -74,6 +78,12 @@ type Rejection struct {
 	RejectedAt        time.Time
 }
 
+// ReviewerFix is a typo a reviewer fixed before approving.
+type ReviewerFix struct {
+	Fields []string
+	Reason string
+}
+
 // Contribution is one entry as the app sees it.
 type Contribution struct {
 	ID              string
@@ -89,6 +99,7 @@ type Contribution struct {
 	StatusChangedAt time.Time
 	Evidence        []Evidence
 	Rejection       *Rejection
+	Fix             *ReviewerFix
 }
 
 // PDFText turns a PDF into text for later extraction.
@@ -142,7 +153,7 @@ func (s *Service) clean(f Fields) (Fields, error) {
 
 	var bad []httpx.FieldError
 	if f.Type != "savings" && f.Type != "investment" {
-		bad = append(bad, httpx.FieldError{Field: "type", Code: "not_allowed"})
+		bad = append(bad, httpx.FieldError{Field: "type", Code: codeNotAllowed})
 	}
 	if f.AmountMinor <= 0 || f.AmountMinor > maxAmountMinor {
 		bad = append(bad, httpx.FieldError{Field: "amount.amountMinor", Code: codeOutOfRange})

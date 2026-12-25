@@ -259,6 +259,9 @@ paths:
         Returns a presigned PUT link valid for 5 minutes. Images and PDFs only,
         up to 10 MB. The app compresses images first. A file this member has
         uploaded before is refused with `duplicate_file`.
+
+        If the upload itself answers 412, the file is already there from an
+        earlier try. Treat that as uploaded and carry on.
       requestBody:
         required: true
         content:

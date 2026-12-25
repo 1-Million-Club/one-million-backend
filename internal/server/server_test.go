@@ -300,7 +300,6 @@ func TestAdmin_Cookies(t *testing.T) {
 		{"no cookie", "", "", http.StatusUnauthorized, "unauthorized"},
 		{"a member's app token", "", "member-token", http.StatusForbidden, "forbidden"},
 		{"a dead cookie", "old-cookie", "", http.StatusUnauthorized, "unauthorized"},
-		{"a good cookie", "good-cookie", "", http.StatusNotImplemented, "not_implemented"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
