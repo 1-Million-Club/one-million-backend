@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
 const statusVoided = "voided"
@@ -136,6 +138,7 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 		return err
 	}
 
+	before := res.Created + res.Updated + res.Voided
 	for m := 0; m < monthsInYear; m++ {
 		month := time.Date(year, time.Month(m+1), 1, 0, 0, 0, 0, time.UTC)
 		prev, had := existing[month]
@@ -169,6 +172,9 @@ func backfillRow(ctx context.Context, tx pgx.Tx, row *Row, year int, res *Backfi
 			}
 			res.Updated++
 		}
+	}
+	if changed := res.Created + res.Updated + res.Voided; changed > before {
+		return progress.Refresh(ctx, tx, memberID, year, time.Now())
 	}
 	return nil
 }

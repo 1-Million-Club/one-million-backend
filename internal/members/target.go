@@ -15,10 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
+	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
 // TargetMinor is the fixed target: GHS 1,000,000 in pesewas.
-const TargetMinor int64 = 100_000_000
+const TargetMinor = progress.TargetMinor
 
 // fieldTargetMonth names the field in validation errors.
 const fieldTargetMonth = "targetMonth"
@@ -172,9 +173,11 @@ func (s *Service) SetTarget(ctx context.Context, memberID string, month time.Tim
 			return err
 		}
 		if kind == "change" {
+			// This year's share stays as it was; the new month applies from January.
 			out.CanChangeFrom = nextJanuary(year)
+			return nil
 		}
-		return nil
+		return progress.Refresh(ctx, tx, memberID, year, now)
 	})
 	if err != nil {
 		return Target{}, err
