@@ -99,6 +99,11 @@ func TestSignInOverHTTP(t *testing.T) {
 		!strings.Contains(rec.Body.String(), entry.ID) {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
 	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me/dashboard", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"totalCounted":{"amountMinor":25000`) || !strings.Contains(rec.Body.String(), `"needsAttention":[]`) ||
+		!strings.Contains(rec.Body.String(), `"targetMonth":"2040-06"`) {
+		t.Fatalf("dashboard: %d %s", rec.Code, rec.Body.String())
+	}
 	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/contributions/"+entry.ID+"/withdrawals", ""); rec.Code != http.StatusOK ||
 		!strings.Contains(rec.Body.String(), `"status":"withdrawn"`) {
 		t.Fatalf("withdraw: %d %s", rec.Code, rec.Body.String())

@@ -27,7 +27,8 @@ func memberID(ctx context.Context) (string, error) {
 	return p.MemberID, nil
 }
 
-func toAPI(t Target) appapi.Target {
+// TargetToAPI is the target as the app API shows it.
+func TargetToAPI(t Target) appapi.Target {
 	out := appapi.Target{TargetAmount: appapi.Money{AmountMinor: TargetMinor, Currency: appapi.GHS}}
 	if !t.Month.IsZero() {
 		m := t.Month.Format(monthLayout)
@@ -49,7 +50,7 @@ func (h *Handlers) GetTarget(ctx context.Context, _ appapi.GetTargetRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	return appapi.GetTarget200JSONResponse(toAPI(t)), nil
+	return appapi.GetTarget200JSONResponse(TargetToAPI(t)), nil
 }
 
 // SetTarget sets or changes the target month.
@@ -66,5 +67,5 @@ func (h *Handlers) SetTarget(ctx context.Context, req appapi.SetTargetRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return appapi.SetTarget200JSONResponse(toAPI(t)), nil
+	return appapi.SetTarget200JSONResponse(TargetToAPI(t)), nil
 }
