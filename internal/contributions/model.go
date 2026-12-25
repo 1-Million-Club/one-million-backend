@@ -26,11 +26,13 @@ const (
 	statusWithdrawn = "withdrawn"
 )
 
+// codeOutOfRange is the field error for a value outside its allowed range.
+const codeOutOfRange = "out_of_range"
+
 // Limits.
 const (
 	maxAmountMinor = 100_000_000_000 // GHS 1,000,000,000: anything above is a typo
 	linkTTL        = 5 * time.Minute
-	maxEvidence    = 5
 	maxFileBytes   = 10 << 20
 	duplicateDays  = 3
 )
@@ -143,10 +145,10 @@ func (s *Service) clean(f Fields) (Fields, error) {
 		bad = append(bad, httpx.FieldError{Field: "type", Code: "not_allowed"})
 	}
 	if f.AmountMinor <= 0 || f.AmountMinor > maxAmountMinor {
-		bad = append(bad, httpx.FieldError{Field: "amount.amountMinor", Code: "out_of_range"})
+		bad = append(bad, httpx.FieldError{Field: "amount.amountMinor", Code: codeOutOfRange})
 	}
 	if f.Date.After(s.today()) || f.Date.Before(earliestDate) {
-		bad = append(bad, httpx.FieldError{Field: "contributionDate", Code: "out_of_range"})
+		bad = append(bad, httpx.FieldError{Field: "contributionDate", Code: codeOutOfRange})
 	}
 	if len(bad) > 0 {
 		return Fields{}, httpx.Validation("Some fields need fixing", bad...)

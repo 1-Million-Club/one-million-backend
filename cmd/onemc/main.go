@@ -24,11 +24,13 @@ import (
 
 	"github.com/1-Million-Club/one-million-backend/internal/adminauth"
 	"github.com/1-Million-Club/one-million-backend/internal/config"
+	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/database"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
+	"github.com/1-Million-Club/one-million-backend/internal/storage"
 )
 
 const usage = `usage:
@@ -313,6 +315,22 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		HashSecret: cfg.Auth.HashSecret,
 		Logger:     slog.Default(),
 	})
+	var store storage.Store
+	if cfg.Storage.Enabled() {
+		r2, err := storage.NewR2(storage.R2Config{
+			AccountID:       cfg.Storage.AccountID,
+			AccessKeyID:     cfg.Storage.AccessKeyID,
+			SecretAccessKey: cfg.Storage.SecretAccessKey,
+			Bucket:          cfg.Storage.Bucket,
+			Endpoint:        cfg.Storage.Endpoint,
+		})
+		if err != nil {
+			return err
+		}
+		store = r2
+	} else {
+		slog.Warn("R2_ACCOUNT_ID is empty: proof uploads are off")
+	}
 	secureCookies := cfg.Env != config.EnvDevelopment
 	handler, err := server.New(server.Deps{
 		Logger: slog.Default(),
@@ -320,6 +338,9 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		App: server.AppHandlers{
 			IdentityHandlers: identity.NewHandlers(ids),
 			MembersHandlers:  members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
+			ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{
+				DB: pool, Store: store, Logger: slog.Default(),
+			})),
 		},
 		Auth:          ids,
 		Admin:         server.AdminHandlers{Handlers: adminauth.NewHandlers(admins, secureCookies)},

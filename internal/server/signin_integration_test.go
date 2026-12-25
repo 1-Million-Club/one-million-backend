@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
@@ -27,8 +28,9 @@ func TestSignInOverHTTP(t *testing.T) {
 		TokenSecret: []byte(strings.Repeat("t", 32)), HashSecret: []byte(strings.Repeat("h", 32)),
 	})
 	h, logs := newServer(t, server.Deps{DB: pool, Auth: ids, App: server.AppHandlers{
-		IdentityHandlers: identity.NewHandlers(ids),
-		MembersHandlers:  members.NewHandlers(members.NewService(members.Options{DB: pool})),
+		IdentityHandlers:      identity.NewHandlers(ids),
+		MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool})),
+		ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{DB: pool})),
 	}})
 
 	decode := func(t *testing.T, body []byte, v any) {
@@ -81,6 +83,33 @@ func TestSignInOverHTTP(t *testing.T) {
 	}
 	if rec = doAs(t, h, sess.AccessToken, http.MethodPut, "/api/v1/me/target", `{"targetMonth":"2040-6"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad month: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/contributions",
+		`{"type":"savings","amount":{"amountMinor":25000,"currency":"GHS"},"contributionDate":"2026-12-01","institution":"Databank"}`)
+	var entry struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	decode(t, rec.Body.Bytes(), &entry)
+	if rec.Code != http.StatusCreated || entry.Status != "recorded" || !strings.Contains(rec.Body.String(), `"evidence":[]`) {
+		t.Fatalf("create contribution: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/contributions?limit=10", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), entry.ID) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/contributions/"+entry.ID+"/withdrawals", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"status":"withdrawn"`) {
+		t.Fatalf("withdraw: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/contributions/"+entry.ID+"/withdrawals", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("second withdraw: %d %s", rec.Code, rec.Body.String())
+	}
+	// No bucket is set up here, so uploads say so instead of failing oddly.
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/evidence/upload-urls",
+		`{"mimeType":"image/jpeg","sizeBytes":1200,"sha256":"`+strings.Repeat("ab", 32)+`"}`); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("upload without storage: %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = doAs(t, h, "", http.MethodPost, "/api/v1/auth/token-refreshes", `{"refreshToken":"`+sess.RefreshToken+`"}`)

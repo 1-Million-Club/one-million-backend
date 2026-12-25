@@ -11,6 +11,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/adminauth"
 	"github.com/1-Million-Club/one-million-backend/internal/api/adminapi"
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
+	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
@@ -82,6 +83,7 @@ func requireAdmin(auth AdminAuthenticator, kinds map[string]access, secure bool)
 type AppHandlers struct {
 	*IdentityHandlers
 	*MembersHandlers
+	*ContributionsHandlers
 	unbuiltApp
 }
 
@@ -92,6 +94,8 @@ type (
 	IdentityHandlers = identity.Handlers
 	// MembersHandlers serve the member's own settings.
 	MembersHandlers = members.Handlers
+	// ContributionsHandlers serve contributions, proof files and institutions.
+	ContributionsHandlers = contributions.Handlers
 )
 
 type unbuiltApp struct{ appapi.StrictUnimplemented }
