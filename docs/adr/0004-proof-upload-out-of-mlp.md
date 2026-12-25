@@ -1,7 +1,7 @@
 # 4. Proof-of-contribution upload is out of scope for MLP
 
 Date: 2026-06-09
-Status: Accepted
+Status: Superseded by 0008
 
 ## Context
 

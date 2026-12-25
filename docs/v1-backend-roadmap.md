@@ -474,7 +474,6 @@ From the Figma review on 22 December. Things the 1MC design needs before the bet
 - Backend stack (from `v1-stack-decision.md`)
 - Phone OTP claim over SMS and WhatsApp, and member tokens (supersedes 0001, 0002)
 - Contributions: savings or investment, proof optional, only entries with proof reviewed (new)
-- Evidence upload, phone OCR, masked-text extraction, 90-day retention after decision (supersedes 0004)
 - Monthly pace leaderboard, locked on the 5th, with usernames by default and Navii avatars (new)
 - Postgres only, no Redis (new)
 - Metabase read-only plus a review-only admin web for V1 (new)
