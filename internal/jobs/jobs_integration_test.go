@@ -8,6 +8,7 @@ import (
 
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/jobs"
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
@@ -27,7 +28,7 @@ func TestDailyJobs_RunOnceOnStart(t *testing.T) {
 		return n
 	}
 	for range 2 {
-		client, err := jobs.New(pool, svc, log)
+		client, err := jobs.New(pool, svc, leaderboard.NewService(pool, nil), log)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +36,7 @@ func TestDailyJobs_RunOnceOnStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(20 * time.Second)
-		for count(`state = 'completed'`) < 3 && time.Now().Before(deadline) {
+		for count(`state = 'completed'`) < 4 && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		// Give the second start time to enqueue, if it were going to.
@@ -44,7 +45,7 @@ func TestDailyJobs_RunOnceOnStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if done, all := count(`state = 'completed'`), count(`true`); done != 3 || all != 3 {
-		t.Errorf("%d completed of %d jobs, want 3 of 3", done, all)
+	if done, all := count(`state = 'completed'`), count(`true`); done != 4 || all != 4 {
+		t.Errorf("%d completed of %d jobs, want 4 of 4", done, all)
 	}
 }

@@ -77,6 +77,9 @@ func toAPI(c *Contribution) appapi.Contribution {
 	if f := c.Fix; f != nil {
 		out.ReviewerCorrection = &appapi.ReviewerCorrection{Fields: f.Fields, Reason: f.Reason}
 	}
+	if i := c.Impact; i != nil {
+		out.LeaderboardImpact = &appapi.LeaderboardImpact{Month: apiMonth(i.Month), RankBefore: i.Before, RankAfter: i.After}
+	}
 	return out
 }
 

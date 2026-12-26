@@ -204,3 +204,26 @@ func TestDashboard(t *testing.T) {
 		}
 	})
 }
+
+func TestGet_LeaderboardImpact(t *testing.T) {
+	h := setup(t)
+	a, b := h.member(t), h.member(t)
+	for _, m := range []string{a, b} {
+		h.activate(t, m)
+		h.setTarget(t, m, "2036-12-01")
+	}
+	if _, err := progress.OpenYear(t.Context(), h.pool, 2027, today); err != nil {
+		t.Fatal(err)
+	}
+	h.add(t, a, "savings", 50_000, date(2027, 3, 1), "approved")
+	recorded := h.add(t, b, "savings", 90_000, date(2027, 3, 2), "recorded")
+	approved := h.add(t, b, "savings", 80_000, date(2027, 3, 3), "approved")
+
+	c, err := h.svc.Get(t.Context(), b, approved)
+	if err != nil || c.Impact == nil || c.Impact.Before != 2 || c.Impact.After != 1 {
+		t.Errorf("approved: %+v, %v", c.Impact, err)
+	}
+	if c, err = h.svc.Get(t.Context(), b, recorded); err != nil || c.Impact != nil {
+		t.Errorf("recorded: %+v, %v", c.Impact, err)
+	}
+}

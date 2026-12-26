@@ -1,6 +1,6 @@
 # Pace and streak: five worked examples
 
-For Desmond to check before members get the app. The members are made up. The code is tested against these same numbers (`TestDashboard_WorkedExamples`), so if one is wrong, change it here and in the test.
+Desmond agreed these numbers on 26 December 2026. The members are made up. The code is tested against these same numbers (`TestDashboard_WorkedExamples`), so if one is wrong, change it here and in the test.
 
 Everything is as of **15 March 2027**, in GHS.
 

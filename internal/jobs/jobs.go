@@ -15,23 +15,24 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
 const (
 	day        = 24 * time.Hour
-	dailyHour  = 2 // 02:00 in Accra, when it's quiet
+	quietHour  = 2 // 02:00 in Accra
 	jobTimeout = 30 * time.Minute
 )
 
-// daily runs at dailyHour in Accra.
-type daily struct{}
+// daily runs once a day at an hour in Accra.
+type daily struct{ hour int }
 
 // Next returns the next run after current.
-func (daily) Next(current time.Time) time.Time {
+func (d daily) Next(current time.Time) time.Time {
 	t := current.In(members.Accra)
-	next := time.Date(t.Year(), t.Month(), t.Day(), dailyHour, 0, 0, 0, members.Accra)
+	next := time.Date(t.Year(), t.Month(), t.Day(), d.hour, 0, 0, 0, members.Accra)
 	if !next.After(t) {
 		next = next.AddDate(0, 0, 1)
 	}
@@ -122,12 +123,38 @@ func (w *progressWorker) Work(ctx context.Context, _ *river.Job[ProgressCheckArg
 	return nil
 }
 
+// BoardLockArgs locks last month's leaderboard from the 5th. It runs every
+// midnight, so a missed 5th is caught up the next day.
+type BoardLockArgs struct{}
+
+// Kind names the job.
+func (BoardLockArgs) Kind() string { return "leaderboard_lock" }
+
+// InsertOpts limits it to once a day.
+func (BoardLockArgs) InsertOpts() river.InsertOpts { return onceADay() }
+
+type boardLockWorker struct {
+	river.WorkerDefaults[BoardLockArgs]
+	svc *leaderboard.Service
+	log *slog.Logger
+}
+
+// Work runs the job.
+func (w *boardLockWorker) Work(ctx context.Context, _ *river.Job[BoardLockArgs]) error {
+	n, err := w.svc.Lock(ctx)
+	if n > 0 {
+		w.log.InfoContext(ctx, "last month's leaderboard locked", "members", n)
+	}
+	return err
+}
+
 // New builds the River client. Call Start to run it and Stop to drain it.
-func New(db *pgxpool.Pool, svc *contributions.Service, log *slog.Logger) (*river.Client[pgx.Tx], error) {
+func New(db *pgxpool.Pool, svc *contributions.Service, boards *leaderboard.Service, log *slog.Logger) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &retentionWorker{svc: svc, log: log})
 	river.AddWorker(workers, &cleanupWorker{svc: svc})
 	river.AddWorker(workers, &progressWorker{db: db, log: log})
+	river.AddWorker(workers, &boardLockWorker{svc: boards, log: log})
 
 	onStart := &river.PeriodicJobOpts{RunOnStart: true}
 	client, err := river.NewClient(riverpgxv5.New(db), &river.Config{
@@ -136,9 +163,10 @@ func New(db *pgxpool.Pool, svc *contributions.Service, log *slog.Logger) (*river
 		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
 		Workers:    workers,
 		PeriodicJobs: []*river.PeriodicJob{
-			river.NewPeriodicJob(daily{}, func() (river.JobArgs, *river.InsertOpts) { return RetentionArgs{}, nil }, onStart),
-			river.NewPeriodicJob(daily{}, func() (river.JobArgs, *river.InsertOpts) { return CleanupArgs{}, nil }, onStart),
-			river.NewPeriodicJob(daily{}, func() (river.JobArgs, *river.InsertOpts) { return ProgressCheckArgs{}, nil }, onStart),
+			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return RetentionArgs{}, nil }, onStart),
+			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return CleanupArgs{}, nil }, onStart),
+			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return ProgressCheckArgs{}, nil }, onStart),
+			river.NewPeriodicJob(daily{hour: 0}, func() (river.JobArgs, *river.InsertOpts) { return BoardLockArgs{}, nil }, onStart),
 		},
 	})
 	if err != nil {

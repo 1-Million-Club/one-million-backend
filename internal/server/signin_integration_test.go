@@ -9,6 +9,7 @@ import (
 
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
@@ -31,6 +32,7 @@ func TestSignInOverHTTP(t *testing.T) {
 		IdentityHandlers:      identity.NewHandlers(ids),
 		MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool})),
 		ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{DB: pool})),
+		LeaderboardHandlers:   leaderboard.NewHandlers(leaderboard.NewService(pool, nil)),
 	}})
 
 	decode := func(t *testing.T, body []byte, v any) {
@@ -71,9 +73,24 @@ func TestSignInOverHTTP(t *testing.T) {
 		t.Fatalf("confirm: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// /me isn't built yet: a 501 means the token got past the auth check.
-	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me", ""); rec.Code != http.StatusNotImplemented {
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"displayName":"Steady Kente 99"`) || strings.Contains(rec.Body.String(), "Test Member") {
 		t.Fatalf("me: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPatch, "/api/v1/me", `{"username":"Kola 7","showRealName":true}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"displayName":"Test M."`) || !strings.Contains(rec.Body.String(), `"username":"Kola 7"`) {
+		t.Fatalf("update me: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/me/avatar-shuffles", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"avatarSeed":"`) {
+		t.Fatalf("shuffle: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/leaderboard", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"state":"live"`) || !strings.Contains(rec.Body.String(), `"entries":[]`) {
+		t.Fatalf("leaderboard: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/leaderboard?month=2999-01", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("future leaderboard: %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = doAs(t, h, sess.AccessToken, http.MethodPut, "/api/v1/me/target", `{"targetMonth":"2040-06"}`)

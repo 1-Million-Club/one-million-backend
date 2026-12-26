@@ -84,7 +84,7 @@ From the design session in November and the Figma review on 22 December. These r
 **Admin**
 - Metabase does all reporting, read-only.
 - A tiny admin web does one job: reviews. It has Google sign-in, limited to an allow-list, and the review queue. Everything else in the Figma admin designs waits for V2.
-- Member import and backfill are command-line jobs Jesse runs.
+- Member import and backfill are command-line jobs Jesse runs. So is `onemc import memberships --year 2027 <list.csv>`, which switches on everyone in Desmond's list for the year. The list only needs a PHONE NUMBER column.
 
 **Identity**
 - One phone per member, unique. A number change goes through support and revokes all sessions.
@@ -103,7 +103,7 @@ From the design session in November and the Figma review on 22 December. These r
 
 ## Pace rule
 
-To confirm with Desmond before area 9.
+Agreed with Desmond on 26 December 2026. `pace-examples.md` has five worked examples.
 
 - **Remaining:** GHS 1,000,000 minus everything approved up to 31 December of last year.
 - **Months left:** from January of this year to the target month, both included.
@@ -371,7 +371,7 @@ Hundreds of members and a few thousand contributions a year fit in Postgres's me
 **Build**
 - `GET /me/dashboard` with "% achieved", the savings and investment split, this month's pace, the monthly streak, the last 6 months, items needing attention (rejected entries to fix) and the unread count.
 
-**Starts after:** area 7. Confirm the pace rule with Desmond first.
+**Starts after:** area 7. Desmond agreed the pace rule on 26 December 2026.
 **Done when:** the numbers for five seeded members match a spreadsheet Desmond signs off, including a streak broken by a withdrawn entry and a late upload filling an old month.
 
 ## Area 10. Leaderboard

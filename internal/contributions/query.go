@@ -43,7 +43,13 @@ func (s *Service) Get(ctx context.Context, memberID, id string) (Contribution, e
 	if err := s.decorate(ctx, list); err != nil {
 		return Contribution{}, err
 	}
-	return list[0], nil
+	c = list[0]
+	if c.Status == statusApproved {
+		if c.Impact, err = s.boards.Impact(ctx, memberID, c.Date, c.AmountMinor); err != nil {
+			return Contribution{}, err
+		}
+	}
+	return c, nil
 }
 
 // decorate adds current files, rejection reasons and reviewer fixes, in three queries

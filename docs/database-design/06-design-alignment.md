@@ -118,6 +118,11 @@ The current month's board is live, worked out at read. On the 5th of each month 
 - An approval after the lock still counts toward the member's totals, but the locked board doesn't change.
 - Index: `(cohort_id, month, rank)` for reading a locked board, and `(member_id, month desc)` for "my last result".
 
+- Until a month locks, it stays live and arrows compare with its provisional ranks. So from the 1st to the 4th, the new month still has arrows.
+- Someone who reaches the million partway through a month leaves that month's board. If they reach it after the month ended, they keep their place.
+- Nobody gets a medal for a month with nothing approved.
+- "Impact: you moved up" isn't stored. It's the member's rank with and without the entry, worked out while the month is live.
+
 ## DB-34. Display name
 
 DB-11 stays: usernames by default, plus `show_real_name`. What changes is what "real name" means on screen. It's now the first name and last initial ("Josiah K."), worked out at read from `member.name`, never the full name. The API returns one field, `displayName`, so the app doesn't need to know which one it's getting.
