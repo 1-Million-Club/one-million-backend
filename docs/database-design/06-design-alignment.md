@@ -155,6 +155,14 @@ The bell opens the in-app list that `notification` already holds (DB-24). `read_
 - The 5th-of-the-month job writes one `leaderboard_final` row per ranked member, in the same transaction as `leaderboard_result`.
 - Approved and rejected pushes only happen for entries that went to review, so recorded entries never get one.
 
+Settled while building area 14:
+
+- The push token goes in the body of `PUT /me/device`, not the path, so it never lands in a request log. One token per session.
+- Messages never hold an amount or the reviewer's note, because they show on lock screens and pass through Google and Apple. The app shows the note on the entry.
+- Switching off "the board is final" stops the push only. The result still shows in the inbox. Switching off the nudge stops both.
+- The nudge goes out at 09:00 on the 25th to claimed, active members. If the API is down then, it goes when the API is back that day, or not at all.
+- With several phones, a push counts as sent once one phone has it, so a retry never repeats it.
+
 ## DB-38. Learn
 
 `learning_video` (DB-23) is replaced by a small catalogue. Watch progress stays on the phone.

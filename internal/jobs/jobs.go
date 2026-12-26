@@ -5,6 +5,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -17,13 +18,16 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
 const (
-	day        = 24 * time.Hour
-	quietHour  = 2 // 02:00 in Accra
-	jobTimeout = 30 * time.Minute
+	day         = 24 * time.Hour
+	quietHour   = 2 // 02:00 in Accra
+	nudgeHour   = 9
+	pushWorkers = 4
+	jobTimeout  = 30 * time.Minute
 )
 
 // daily runs once a day at an hour in Accra.
@@ -67,7 +71,8 @@ func (w *retentionWorker) Work(ctx context.Context, _ *river.Job[RetentionArgs])
 	return err
 }
 
-// CleanupArgs deletes expired idempotency records.
+// CleanupArgs deletes expired idempotency records and push tokens of ended
+// sessions.
 type CleanupArgs struct{}
 
 // Kind names the job.
@@ -78,13 +83,15 @@ func (CleanupArgs) InsertOpts() river.InsertOpts { return onceADay() }
 
 type cleanupWorker struct {
 	river.WorkerDefaults[CleanupArgs]
-	svc *contributions.Service
+	svc   *contributions.Service
+	inbox *notify.Service
 }
 
 // Work runs the job.
 func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) error {
 	_, err := w.svc.DeleteOldIdempotencyRecords(ctx)
-	return err
+	_, err2 := w.inbox.DeleteOldDevices(ctx)
+	return errors.Join(err, err2)
 }
 
 // ProgressCheckArgs opens the year for members who need it, then compares
@@ -135,38 +142,87 @@ func (BoardLockArgs) InsertOpts() river.InsertOpts { return onceADay() }
 
 type boardLockWorker struct {
 	river.WorkerDefaults[BoardLockArgs]
-	svc *leaderboard.Service
-	log *slog.Logger
+	svc   *leaderboard.Service
+	inbox *notify.Service
+	log   *slog.Logger
 }
 
 // Work runs the job.
 func (w *boardLockWorker) Work(ctx context.Context, _ *river.Job[BoardLockArgs]) error {
-	n, err := w.svc.Lock(ctx)
+	n, err := w.svc.Lock(ctx, w.inbox)
 	if n > 0 {
 		w.log.InfoContext(ctx, "last month's leaderboard locked", "members", n)
 	}
 	return err
 }
 
+// NudgeArgs reminds members with nothing logged, on the 25th. Not limited to
+// once a day: a restart before 09:00 would use up the day's run. The database
+// allows one nudge per member a month.
+type NudgeArgs struct{}
+
+// Kind names the job.
+func (NudgeArgs) Kind() string { return "monthly_nudge" }
+
+type nudgeWorker struct {
+	river.WorkerDefaults[NudgeArgs]
+	inbox *notify.Service
+	log   *slog.Logger
+}
+
+// Work runs the job.
+func (w *nudgeWorker) Work(ctx context.Context, _ *river.Job[NudgeArgs]) error {
+	n, err := w.inbox.Nudge(ctx)
+	if n > 0 {
+		w.log.InfoContext(ctx, "monthly nudge written", "members", n)
+	}
+	return err
+}
+
+type pushWorker struct {
+	river.WorkerDefaults[notify.SendArgs]
+	inbox *notify.Service
+}
+
+// Timeout covers a few phones at 10 seconds each.
+func (w *pushWorker) Timeout(*river.Job[notify.SendArgs]) time.Duration { return time.Minute }
+
+// Work runs the job.
+func (w *pushWorker) Work(ctx context.Context, job *river.Job[notify.SendArgs]) error {
+	return w.inbox.Deliver(ctx, job.Args.NotificationID, job.Attempt >= job.MaxAttempts)
+}
+
+// Options are what the jobs work on. All are required.
+type Options struct {
+	DB            *pgxpool.Pool
+	Contributions *contributions.Service
+	Leaderboard   *leaderboard.Service
+	Notify        *notify.Service
+	Logger        *slog.Logger
+}
+
 // New builds the River client. Call Start to run it and Stop to drain it.
-func New(db *pgxpool.Pool, svc *contributions.Service, boards *leaderboard.Service, log *slog.Logger) (*river.Client[pgx.Tx], error) {
+func New(o Options) (*river.Client[pgx.Tx], error) {
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &retentionWorker{svc: svc, log: log})
-	river.AddWorker(workers, &cleanupWorker{svc: svc})
-	river.AddWorker(workers, &progressWorker{db: db, log: log})
-	river.AddWorker(workers, &boardLockWorker{svc: boards, log: log})
+	river.AddWorker(workers, &retentionWorker{svc: o.Contributions, log: o.Logger})
+	river.AddWorker(workers, &cleanupWorker{svc: o.Contributions, inbox: o.Notify})
+	river.AddWorker(workers, &progressWorker{db: o.DB, log: o.Logger})
+	river.AddWorker(workers, &boardLockWorker{svc: o.Leaderboard, inbox: o.Notify, log: o.Logger})
+	river.AddWorker(workers, &nudgeWorker{inbox: o.Notify, log: o.Logger})
+	river.AddWorker(workers, &pushWorker{inbox: o.Notify})
 
 	onStart := &river.PeriodicJobOpts{RunOnStart: true}
-	client, err := river.NewClient(riverpgxv5.New(db), &river.Config{
-		Logger:     log,
+	client, err := river.NewClient(riverpgxv5.New(o.DB), &river.Config{
+		Logger:     o.Logger,
 		JobTimeout: jobTimeout,
-		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Queues:     map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}, notify.Queue: {MaxWorkers: pushWorkers}},
 		Workers:    workers,
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return RetentionArgs{}, nil }, onStart),
 			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return CleanupArgs{}, nil }, onStart),
 			river.NewPeriodicJob(daily{hour: quietHour}, func() (river.JobArgs, *river.InsertOpts) { return ProgressCheckArgs{}, nil }, onStart),
 			river.NewPeriodicJob(daily{hour: 0}, func() (river.JobArgs, *river.InsertOpts) { return BoardLockArgs{}, nil }, onStart),
+			river.NewPeriodicJob(daily{hour: nudgeHour}, func() (river.JobArgs, *river.InsertOpts) { return NudgeArgs{}, nil }, onStart),
 		},
 	})
 	if err != nil {

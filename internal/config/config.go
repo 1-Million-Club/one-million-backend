@@ -23,6 +23,9 @@ type Config struct {
 	DB       DBConfig
 	Auth     AuthConfig
 	Storage  StorageConfig
+	// FCMCredentials is a base64 Firebase service account key. Empty runs
+	// without push; messages still reach the inbox.
+	FCMCredentials string
 }
 
 // StorageConfig is the Cloudflare R2 bucket for proof files. With no
@@ -198,7 +201,8 @@ func Load() (*Config, error) {
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("loading config: %w", errors.Join(errs...))
 	}
-	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db, Auth: authCfg, Storage: storageCfg}, nil
+	return &Config{Env: env, LogLevel: level, HTTP: httpCfg, DB: db, Auth: authCfg, Storage: storageCfg,
+		FCMCredentials: strings.TrimSpace(os.Getenv("FCM_CREDENTIALS_BASE64"))}, nil
 }
 
 func envOr(key, fallback string) string {

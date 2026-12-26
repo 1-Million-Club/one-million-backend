@@ -30,6 +30,7 @@ tags:
   - name: contributions
   - name: evidence
   - name: leaderboard
+  - name: notifications
 
 paths:
   /auth/otp-requests:
@@ -249,6 +250,88 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Dashboard' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/device:
+    put:
+      tags: [notifications]
+      operationId: registerDevice
+      summary: Register this phone for push
+      description: |
+        Send the FCM token after the member allows notifications, on each app
+        open, and when FCM replaces it. Each session has one token. Logging
+        out stops pushes to the phone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceInput' }
+      responses:
+        '204': { description: Registered }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/notification-preferences:
+    get:
+      tags: [notifications]
+      operationId: getNotificationPreferences
+      summary: Which pushes are on
+      responses:
+        '200':
+          description: Preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [notifications]
+      operationId: updateNotificationPreferences
+      summary: Switch pushes on or off
+      description: Pushes about a reviewed contribution can't be switched off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationPreferencesUpdate' }
+      responses:
+        '200':
+          description: Saved preferences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: The bell inbox, newest first
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /notifications/{notificationId}/reads:
+    parameters:
+      - name: notificationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [notifications]
+      operationId: readNotification
+      summary: Mark one as read
+      responses:
+        '204': { description: Read }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /evidence/upload-urls:
     post:
@@ -754,7 +837,7 @@ components:
 
     Dashboard:
       type: object
-      required: [totalCounted, percentAchievedBp, savingsTotal, investmentTotal, unspecifiedTotal, streakMonths, thisMonth, lastSixMonths, needsAttention]
+      required: [totalCounted, percentAchievedBp, savingsTotal, investmentTotal, unspecifiedTotal, streakMonths, thisMonth, lastSixMonths, needsAttention, unreadNotifications]
       properties:
         totalCounted:
           allOf: [{ $ref: '#/components/schemas/Money' }]
@@ -781,6 +864,74 @@ components:
           type: array
           description: Rejected entries waiting for a fix
           items: { $ref: '#/components/schemas/Contribution' }
+        unreadNotifications:
+          type: integer
+          description: For the bell
+
+    DeviceInput:
+      type: object
+      required: [token, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 4096 }
+        platform:
+          type: string
+          enum: [ios, android]
+
+    NotificationPreferences:
+      type: object
+      required: [monthlyNudge, leaderboardFinal]
+      properties:
+        monthlyNudge:
+          type: boolean
+          description: The reminder on the 25th when nothing is logged that month
+        leaderboardFinal:
+          type: boolean
+          description: Where you finished, on the 5th. It's in the inbox either way
+
+    NotificationPreferencesUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        monthlyNudge: { type: boolean }
+        leaderboardFinal: { type: boolean }
+
+    NotificationPage:
+      type: object
+      required: [items, unreadCount]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Notification' }
+        unreadCount: { type: integer }
+        nextCursor:
+          type: string
+          description: Missing on the last page
+
+    Notification:
+      type: object
+      description: |
+        A push carries the same title and body, and in its data
+        `notificationId`, `type`, and `contributionId` or `month`.
+      required: [id, type, title, body, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type:
+          type: string
+          enum: [contribution_approved, contribution_rejected, monthly_nudge, leaderboard_final]
+        title: { type: string, example: Contribution verified }
+        body: { type: string }
+        contributionId:
+          type: string
+          format: uuid
+          description: Only for contribution_approved and contribution_rejected
+        leaderboardMonth:
+          allOf: [{ $ref: '#/components/schemas/Month' }]
+          description: Only for leaderboard_final
+        createdAt: { type: string, format: date-time }
+        readAt:
+          type: string
+          format: date-time
+          description: Missing until read
 
     MonthProgress:
       type: object

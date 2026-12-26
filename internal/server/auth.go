@@ -15,6 +15,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
 
@@ -90,6 +91,7 @@ type AppHandlers struct {
 	*MembersHandlers
 	*ContributionsHandlers
 	*LeaderboardHandlers
+	*NotifyHandlers
 	unbuiltApp
 }
 
@@ -104,6 +106,8 @@ type (
 	ContributionsHandlers = contributions.Handlers
 	// LeaderboardHandlers serve the monthly board.
 	LeaderboardHandlers = leaderboard.Handlers
+	// NotifyHandlers serve the inbox and push settings.
+	NotifyHandlers = notify.Handlers
 )
 
 type unbuiltApp struct{ appapi.StrictUnimplemented }

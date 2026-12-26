@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 	"github.com/1-Million-Club/one-million-backend/internal/progress"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
@@ -76,6 +77,15 @@ func openReview(ctx context.Context, tx pgx.Tx, contributionID string) (int64, e
 	return id, err
 }
 
+// tell puts a message in the member's inbox and queues its push, in tx.
+func (s *Service) tell(ctx context.Context, tx pgx.Tx, m notify.Message) error {
+	if s.notify == nil {
+		return nil
+	}
+	_, err := s.notify.Create(ctx, tx, m)
+	return err
+}
+
 // Approve makes a pending entry count for the leaderboard, fixing an
 // obvious typo first if the reviewer sent one.
 func (s *Service) Approve(ctx context.Context, adminID, id string, fix *Correction) (Decision, error) {
@@ -124,6 +134,9 @@ func (s *Service) Approve(ctx context.Context, adminID, id string, fix *Correcti
 		}
 		rev.Kind = statusApproved
 		if err := s.write(ctx, tx, rev); err != nil {
+			return err
+		}
+		if err := s.tell(ctx, tx, notify.Approved(memberID, id, final.Date)); err != nil {
 			return err
 		}
 		return progress.Refresh(ctx, tx, memberID, final.Date.Year(), now)
@@ -185,7 +198,7 @@ func (s *Service) Reject(ctx context.Context, adminID, id, code, note string) (D
 	note = strings.TrimSpace(note)
 	now := s.now()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		r, _, err := lockAnyRow(ctx, tx, id)
+		r, memberID, err := lockAnyRow(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -206,10 +219,13 @@ func (s *Service) Reject(ctx context.Context, adminID, id, code, note string) (D
 			reviewID, now, adminID, code, label, nullable(note)); err != nil {
 			return err
 		}
-		return s.write(ctx, tx, revision{
+		if err := s.write(ctx, tx, revision{
 			ContributionID: id, Kind: statusRejected, StatusAfter: statusRejected, ReviewID: &reviewID, AdminID: adminID,
 			ReasonCode: code, ReasonLabel: label, ReasonNote: note,
-		})
+		}); err != nil {
+			return err
+		}
+		return s.tell(ctx, tx, notify.Rejected(memberID, id, r.Date, label))
 	})
 	if err != nil {
 		return Decision{}, err

@@ -7,24 +7,30 @@ import (
 	"time"
 
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
 
 func date(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 
 type fixture struct {
-	t   *testing.T
-	svc *leaderboard.Service
-	now time.Time
-	ids map[string]string
-	run func(sql string, args ...any)
-	one func(sql string, args ...any) string
+	t     *testing.T
+	svc   *leaderboard.Service
+	inbox *notify.Service
+	now   time.Time
+	ids   map[string]string
+	run   func(sql string, args ...any)
+	one   func(sql string, args ...any) string
 }
 
 func setup(t *testing.T) *fixture {
 	pool := testdb.New(t)
 	f := &fixture{t: t, now: date(2027, 3, 15), ids: map[string]string{}}
 	f.svc = leaderboard.NewService(pool, func() time.Time { return f.now })
+	var err error
+	if f.inbox, err = notify.NewService(notify.Options{DB: pool, Now: func() time.Time { return f.now }}); err != nil {
+		t.Fatal(err)
+	}
 	f.run = func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
@@ -79,7 +85,7 @@ func (f *fixture) board(month time.Time) (leaderboard.Board, map[string]leaderbo
 
 func (f *fixture) lock(want int) {
 	f.t.Helper()
-	if n, err := f.svc.Lock(f.t.Context()); err != nil || n != want {
+	if n, err := f.svc.Lock(f.t.Context(), f.inbox); err != nil || n != want {
 		f.t.Fatalf("locked %d, %v; want %d", n, err, want)
 	}
 }
@@ -157,6 +163,13 @@ func TestLock(t *testing.T) {
 	for name, medal := range map[string]string{"Ama": "gold", "Kofi": "silver", "Esi": "bronze", "Yaw": "", "Abena": ""} {
 		if got[name].Medal != medal || got[name].Movement != leaderboard.New {
 			t.Errorf("%s: %+v, want medal %q", name, got[name], medal)
+		}
+	}
+
+	for name, want := range map[string]string{"Ama": "You won gold in January.", "Yaw": "You finished #4 in January."} {
+		p, err := f.inbox.List(t.Context(), f.ids[name], "", 0)
+		if err != nil || len(p.Items) != 1 || p.Items[0].Body != want || !p.Items[0].Month.Equal(jan) {
+			t.Errorf("%s's inbox: %+v, %v", name, p.Items, err)
 		}
 	}
 

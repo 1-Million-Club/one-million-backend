@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/progress"
 )
 
@@ -39,6 +40,7 @@ type Dashboard struct {
 	Ranked         bool
 	LastSix        []MonthSums // oldest first, ending with this month
 	NeedsAttention []Contribution
+	Unread         int // inbox messages
 }
 
 // AchievedBP is how much of the million is done, in basis points.
@@ -114,6 +116,9 @@ func (s *Service) Dashboard(ctx context.Context, memberID string) (Dashboard, er
 		return Dashboard{}, err
 	}
 	if d.NeedsAttention, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Contribution, error) { return scanContribution(r) }); err != nil {
+		return Dashboard{}, err
+	}
+	if d.Unread, err = notify.Unread(ctx, s.db, memberID); err != nil {
 		return Dashboard{}, err
 	}
 	return d, s.decorate(ctx, d.NeedsAttention)

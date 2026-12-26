@@ -9,6 +9,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/jobs"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
@@ -20,15 +21,20 @@ func TestDailyJobs_RunOnceOnStart(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	svc := contributions.NewService(contributions.Options{DB: pool, Store: &storage.Fake{}, Logger: log})
 
+	inbox, err := notify.NewService(notify.Options{DB: pool, Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	count := func(where string) int {
 		var n int
-		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE `+where).Scan(&n); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind <> 'monthly_nudge' AND `+where).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
 	for range 2 {
-		client, err := jobs.New(pool, svc, leaderboard.NewService(pool, nil), log)
+		client, err := jobs.New(jobs.Options{DB: pool, Contributions: svc, Leaderboard: leaderboard.NewService(pool, nil), Notify: inbox, Logger: log})
 		if err != nil {
 			t.Fatal(err)
 		}
