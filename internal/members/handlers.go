@@ -69,3 +69,56 @@ func (h *Handlers) SetTarget(ctx context.Context, req appapi.SetTargetRequestObj
 	}
 	return appapi.SetTarget200JSONResponse(TargetToAPI(t)), nil
 }
+
+func profileToAPI(p *Profile) (appapi.Me, error) {
+	out := appapi.Me{
+		MemberCode: p.Code, Username: p.Username, DisplayName: DisplayName(p.Name, p.Username, p.ShowRealName),
+		ShowRealName: p.ShowRealName, AvatarSeed: p.AvatarSeed, CohortYear: p.CohortYear, IntakeLabel: p.IntakeLabel, IsActive: &p.Active,
+	}
+	if p.TargetMonth != nil {
+		m := p.TargetMonth.Format(monthLayout)
+		out.TargetMonth = &m
+	}
+	return out, out.Id.UnmarshalText([]byte(p.ID))
+}
+
+// GetMe returns the signed-in member.
+func (h *Handlers) GetMe(ctx context.Context, _ appapi.GetMeRequestObject) (appapi.GetMeResponseObject, error) {
+	id, err := memberID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := h.svc.Profile(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out, err := profileToAPI(&p)
+	return appapi.GetMe200JSONResponse(out), err
+}
+
+// UpdateMe changes the username or the name display.
+func (h *Handlers) UpdateMe(ctx context.Context, req appapi.UpdateMeRequestObject) (appapi.UpdateMeResponseObject, error) {
+	id, err := memberID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := h.svc.UpdateProfile(ctx, id, req.Body.Username, req.Body.ShowRealName)
+	if err != nil {
+		return nil, err
+	}
+	out, err := profileToAPI(&p)
+	return appapi.UpdateMe200JSONResponse(out), err
+}
+
+// ShuffleAvatar picks a new random avatar.
+func (h *Handlers) ShuffleAvatar(ctx context.Context, _ appapi.ShuffleAvatarRequestObject) (appapi.ShuffleAvatarResponseObject, error) {
+	id, err := memberID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := h.svc.ShuffleAvatar(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return appapi.ShuffleAvatar200JSONResponse{AvatarSeed: seed}, nil
+}
