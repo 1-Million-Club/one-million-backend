@@ -474,7 +474,8 @@ paths:
       description: |
         Ranked by pace: approved contributions in the month ÷ the member's
         monthly share. The current month is `live`; earlier months are
-        `locked` from the 5th of the following month. Never shows amounts.
+        `locked` from the 5th of the following month. Medals come with the
+        lock. Never shows amounts.
       parameters:
         - name: month
           in: query
@@ -970,7 +971,10 @@ components:
     LeaderboardImpact:
       type: object
       required: [month, rankBefore, rankAfter]
-      description: Only on approved entries. "Impact - you moved two steps up"
+      description: |
+        "Impact - you moved two steps up": the member's rank without this entry
+        and with it. Only on `GET /contributions/{contributionId}`, for approved
+        entries, until the month locks
       properties:
         month: { $ref: '#/components/schemas/Month' }
         rankBefore: { type: integer }
@@ -1014,7 +1018,7 @@ components:
         rank: { type: integer, example: 4 }
         previousRank:
           type: integer
-          description: Last month's locked rank. Missing if they weren't ranked
+          description: Last month's rank, provisional until that month locks. Missing if they weren't ranked
         movement:
           type: string
           enum: [up, down, same, new]

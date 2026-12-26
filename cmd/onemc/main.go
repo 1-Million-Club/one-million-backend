@@ -3,6 +3,7 @@
 //	onemc serve
 //	onemc migrate up|down|status|version
 //	onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
+//	onemc import memberships [--dry-run] --year 2027 <list.csv>
 //	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
 package main
 
@@ -29,6 +30,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
 	"github.com/1-Million-Club/one-million-backend/internal/jobs"
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
@@ -38,6 +40,7 @@ const usage = `usage:
   onemc serve
   onemc migrate up|down|status|version
   onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
+  onemc import memberships [--dry-run] --year 2027 <list.csv>
   onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
   onemc admin add <email> <name>
   onemc admin remove <email>
@@ -84,6 +87,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		switch args[1] {
 		case "members":
 			return importMembers(ctx, cfg, args[2:], out)
+		case "memberships":
+			return importMemberships(ctx, cfg, args[2:], out)
 		case "backfill":
 			return importBackfill(ctx, cfg, args[2:], out)
 		}
@@ -126,6 +131,49 @@ func importMembers(ctx context.Context, cfg *config.Config, args []string, out i
 	return nil
 }
 
+func importMemberships(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("import memberships", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "check the list and report problems without changing memberships")
+	year := fs.Int("year", 0, "the year these members are active for")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || *year == 0 {
+		return errors.New(usage)
+	}
+	data, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return fmt.Errorf("reading list: %w", err)
+	}
+	list, err := importer.ReadList(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	pool, err := database.Connect(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	sum := sha256.Sum256(data)
+	res, err := importer.ImportMemberships(ctx, pool, list, importer.MembershipOptions{DryRun: *dryRun, FileSHA256: sum[:], Year: *year})
+	if err != nil {
+		return err
+	}
+	mode, created := modeReal, "switched on"
+	if res.DryRun {
+		mode, created = modeDry, "would be switched on"
+	}
+	fmt.Fprintf(out, "\nMemberships for %d, %s, import run %d\n\n", *year, mode, res.RunID)
+	printCounts(out, []countLine{
+		{labelRead, res.Read}, {created, res.Created}, {"already active", res.Unchanged}, {"refused rows", len(res.Refused)},
+	})
+	printProblems(out, "Refused rows (not switched on)", res.Refused)
+	printProblems(out, "Warnings (worth a look)", res.Warnings)
+	fmt.Fprintln(out)
+	return nil
+}
+
 func importBackfill(ctx context.Context, cfg *config.Config, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("import backfill", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "check the file and report problems without changing contributions")
@@ -153,15 +201,15 @@ func importBackfill(ctx context.Context, cfg *config.Config, args []string, out 
 		return err
 	}
 
-	mode := "REAL RUN"
+	mode := modeReal
 	created, updated, voided := "contributions created", "amounts updated", "months voided"
 	if res.DryRun {
-		mode = "DRY RUN (nothing was changed)"
+		mode = modeDry
 		created, updated, voided = "would be created", "would be updated", "would be voided"
 	}
 	fmt.Fprintf(out, "\nBackfill for %d, %s, import run %d\n\n", *year, mode, res.RunID)
 	printCounts(out, []countLine{
-		{"rows read", res.Read}, {"members matched", res.Members}, {created, res.Created},
+		{labelRead, res.Read}, {"members matched", res.Members}, {created, res.Created},
 		{updated, res.Updated}, {voided, res.Voided}, {"months unchanged", res.Unchanged},
 		{"refused rows", len(res.Refused)}, {"warnings", len(res.Warnings)},
 	})
@@ -183,6 +231,13 @@ func loadSheet(path string) (*importer.Sheet, [32]byte, error) {
 	return sheet, sha256.Sum256(data), nil
 }
 
+// Shared by the import reports.
+const (
+	modeReal  = "REAL RUN"
+	modeDry   = "DRY RUN (nothing was changed)"
+	labelRead = "rows read"
+)
+
 type countLine struct {
 	label string
 	n     int
@@ -197,9 +252,9 @@ func printCounts(out io.Writer, lines []countLine) {
 // printMemberResult shows counts and problems by line number. It never prints
 // a name, email or amount; phones appear only masked.
 func printMemberResult(out io.Writer, res *importer.MemberResult) {
-	mode := "REAL RUN"
+	mode := modeReal
 	if res.DryRun {
-		mode = "DRY RUN (nothing was changed)"
+		mode = modeDry
 	}
 	fmt.Fprintf(out, "\n%s, import run %d\n\n", mode, res.RunID)
 	created, updated := "created", "updated"
@@ -207,7 +262,7 @@ func printMemberResult(out io.Writer, res *importer.MemberResult) {
 		created, updated = "would be created", "would be updated"
 	}
 	printCounts(out, []countLine{
-		{"rows read", res.Read}, {created, res.Created}, {updated, res.Updated},
+		{labelRead, res.Read}, {created, res.Created}, {updated, res.Updated},
 		{"unchanged", res.Unchanged}, {"refused", len(res.Refused)}, {"warnings", len(res.Warnings)},
 	})
 
@@ -333,6 +388,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		slog.Warn("R2_ACCOUNT_ID is empty: proof uploads are off")
 	}
 	contribs := contributions.NewService(contributions.Options{DB: pool, Store: store, Logger: slog.Default()})
+	boards := leaderboard.NewService(pool, nil)
 	secureCookies := cfg.Env != config.EnvDevelopment
 	handler, err := server.New(server.Deps{
 		Logger: slog.Default(),
@@ -341,6 +397,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 			IdentityHandlers:      identity.NewHandlers(ids),
 			MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
 			ContributionsHandlers: contributions.NewHandlers(contribs),
+			LeaderboardHandlers:   leaderboard.NewHandlers(boards),
 		},
 		Auth: ids,
 		Admin: server.AdminHandlers{
@@ -366,7 +423,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	}
 
 	// Not tied to ctx: a running job gets to finish during shutdown.
-	worker, err := jobs.New(pool, contribs, slog.Default())
+	worker, err := jobs.New(pool, contribs, boards, slog.Default())
 	if err != nil {
 		return err
 	}

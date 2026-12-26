@@ -84,7 +84,7 @@ From the design session in November and the Figma review on 22 December. These r
 **Admin**
 - Metabase does all reporting, read-only.
 - A tiny admin web does one job: reviews. It has Google sign-in, limited to an allow-list, and the review queue. Everything else in the Figma admin designs waits for V2.
-- Member import and backfill are command-line jobs Jesse runs.
+- Member import and backfill are command-line jobs Jesse runs. So is `onemc import memberships --year 2027 <list.csv>`, which switches on everyone in Desmond's list for the year. The list only needs a PHONE NUMBER column.
 
 **Identity**
 - One phone per member, unique. A number change goes through support and revokes all sessions.

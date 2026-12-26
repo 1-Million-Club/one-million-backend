@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
@@ -100,6 +101,7 @@ type Contribution struct {
 	Evidence        []Evidence
 	Rejection       *Rejection
 	Fix             *ReviewerFix
+	Impact          *leaderboard.Impact // from Get only, while the month is live
 }
 
 // PDFText turns a PDF into text for later extraction.
@@ -110,6 +112,7 @@ type Service struct {
 	db      *pgxpool.Pool
 	store   storage.Store
 	pdfText PDFText
+	boards  *leaderboard.Service
 	now     func() time.Time
 	log     *slog.Logger
 }
@@ -135,7 +138,7 @@ func NewService(o Options) *Service {
 	if o.PDFText == nil {
 		o.PDFText = PDFToText
 	}
-	return &Service{db: o.DB, store: o.Store, pdfText: o.PDFText, now: o.Now, log: o.Logger}
+	return &Service{db: o.DB, store: o.Store, pdfText: o.PDFText, boards: leaderboard.NewService(o.DB, o.Now), now: o.Now, log: o.Logger}
 }
 
 func (s *Service) today() time.Time {

@@ -13,6 +13,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/api/appapi"
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
+	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
@@ -88,6 +89,7 @@ type AppHandlers struct {
 	*IdentityHandlers
 	*MembersHandlers
 	*ContributionsHandlers
+	*LeaderboardHandlers
 	unbuiltApp
 }
 
@@ -100,6 +102,8 @@ type (
 	MembersHandlers = members.Handlers
 	// ContributionsHandlers serve contributions, proof files and institutions.
 	ContributionsHandlers = contributions.Handlers
+	// LeaderboardHandlers serve the monthly board.
+	LeaderboardHandlers = leaderboard.Handlers
 )
 
 type unbuiltApp struct{ appapi.StrictUnimplemented }
