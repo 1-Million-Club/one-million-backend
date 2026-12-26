@@ -97,12 +97,17 @@ func nextJanuary(year int) time.Time { return time.Date(year+1, 1, 1, 0, 0, 0, 0
 
 // GetTarget returns the member's target.
 func (s *Service) GetTarget(ctx context.Context, memberID string) (Target, error) {
-	year := s.now().In(Accra).Year()
+	return LoadTarget(ctx, s.db, memberID, s.now())
+}
+
+// LoadTarget reads a member's target as of now.
+func LoadTarget(ctx context.Context, q querier, memberID string, now time.Time) (Target, error) {
+	year := now.In(Accra).Year()
 	var month *time.Time
-	if err := s.db.QueryRow(ctx, `SELECT target_month FROM member WHERE id = $1`, memberID).Scan(&month); err != nil {
+	if err := q.QueryRow(ctx, `SELECT target_month FROM member WHERE id = $1`, memberID).Scan(&month); err != nil {
 		return Target{}, err
 	}
-	used, err := changedThisYear(ctx, s.db, memberID, year)
+	used, err := changedThisYear(ctx, q, memberID, year)
 	if err != nil {
 		return Target{}, err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TargetMinor is the fixed target: GHS 1,000,000 in pesewas.
@@ -84,6 +85,31 @@ func Refresh(ctx context.Context, tx pgx.Tx, memberID string, year int, now time
 		return fmt.Errorf("progress: marking the million: %w", err)
 	}
 	return nil
+}
+
+// OpenYear makes the year's row for every active member with a target month
+// who doesn't have one, which fixes their share for the year. It runs daily,
+// so it does its real work on 1 January and catches late joiners after that.
+func OpenYear(ctx context.Context, db *pgxpool.Pool, year int, now time.Time) (int, error) {
+	rows, err := db.Query(ctx,
+		`SELECT m.id FROM member m
+		 JOIN membership_period p ON p.member_id = m.id AND p.status = 'active'
+		 JOIN cohort c ON c.id = p.cohort_id AND c.year = $1
+		 WHERE m.target_month IS NOT NULL
+		   AND NOT EXISTS (SELECT 1 FROM member_progress g WHERE g.member_id = m.id AND g.year = $1)`, year)
+	if err != nil {
+		return 0, fmt.Errorf("progress: finding members to open: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("progress: finding members to open: %w", err)
+	}
+	for i, id := range ids {
+		if err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return Refresh(ctx, tx, id, year, now) }); err != nil {
+			return i, err
+		}
+	}
+	return len(ids), nil
 }
 
 // Mismatch is a row whose stored total differs from a fresh sum.
