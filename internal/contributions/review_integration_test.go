@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -364,4 +365,43 @@ func TestRetention(t *testing.T) {
 	}
 	_, err = upload("approved")
 	wantCode(t, err, "duplicate_file")
+}
+
+func TestDecisions_TellTheMember(t *testing.T) {
+	h := setup(t)
+	admin, m := h.reviewer(t), h.member(t)
+	last := func() (kind, text string) {
+		if err := h.pool.QueryRow(context.Background(),
+			`SELECT type, title || ' ' || body FROM notification WHERE member_id = $1 ORDER BY id DESC LIMIT 1`, m).Scan(&kind, &text); err != nil {
+			t.Fatal(err)
+		}
+		return kind, text
+	}
+
+	yes := h.pending(t, m, fields(123456, 3))
+	if _, err := h.svc.Approve(t.Context(), admin, yes.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if kind, text := last(); kind != "contribution_approved" || !strings.Contains(text, "3 March") || strings.Contains(text, "1234") {
+		t.Errorf("approved: %s %q", kind, text)
+	}
+
+	no := h.pending(t, m, fields(700, 4))
+	if _, err := h.svc.Reject(t.Context(), admin, no.ID, "unreadable", "private note"); err != nil {
+		t.Fatal(err)
+	}
+	if kind, text := last(); kind != "contribution_rejected" || !strings.Contains(text, "couldn't read the image") || strings.Contains(text, "private note") {
+		t.Errorf("rejected: %s %q", kind, text)
+	}
+
+	// A decision that's refused says nothing.
+	if _, err := h.svc.Approve(t.Context(), admin, no.ID, nil); err == nil {
+		t.Error("a rejected entry was approved")
+	}
+	if n := h.count(t, `SELECT count(*) FROM notification`); n != 2 {
+		t.Errorf("%d messages, want 2", n)
+	}
+	if n := h.count(t, `SELECT count(*) FROM river_job WHERE kind = 'push_send'`); n != 2 {
+		t.Errorf("%d pushes queued, want 2", n)
+	}
 }

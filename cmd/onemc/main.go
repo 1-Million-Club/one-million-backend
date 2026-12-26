@@ -4,6 +4,7 @@
 //	onemc migrate up|down|status|version
 //	onemc import members [--dry-run] [--intake-year 2026] [--intake-label "Cohort 1"] <sheet.csv>
 //	onemc import memberships [--dry-run] --year 2027 <list.csv>
+//	onemc learn list|add|edit|publish|hide|attach|detach
 //	onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
 package main
 
@@ -31,7 +32,9 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/importer"
 	"github.com/1-Million-Club/one-million-backend/internal/jobs"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
+	"github.com/1-Million-Club/one-million-backend/internal/learn"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
 )
@@ -44,7 +47,8 @@ const usage = `usage:
   onemc import backfill [--dry-run] [--year 2026] <sheet.csv>
   onemc admin add <email> <name>
   onemc admin remove <email>
-  onemc admin list`
+  onemc admin list
+  onemc learn list|add|edit|publish|hide|attach|detach`
 
 func main() { os.Exit(realMain()) }
 
@@ -83,6 +87,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	case "admin":
 		return adminCommand(ctx, cfg, args[1:], out)
+	case "learn":
+		return learnCommand(ctx, cfg, args[1:], out)
 	case "import":
 		switch args[1] {
 		case "members":
@@ -340,6 +346,20 @@ func otpSender(cfg *config.Config) (identity.Sender, error) {
 	}
 }
 
+// openStore returns nil when no bucket is configured.
+func openStore(cfg *config.Config) (storage.Store, error) {
+	if !cfg.Storage.Enabled() {
+		return nil, nil
+	}
+	return storage.NewR2(storage.R2Config{
+		AccountID:       cfg.Storage.AccountID,
+		AccessKeyID:     cfg.Storage.AccessKeyID,
+		SecretAccessKey: cfg.Storage.SecretAccessKey,
+		Bucket:          cfg.Storage.Bucket,
+		Endpoint:        cfg.Storage.Endpoint,
+	})
+}
+
 func serve(ctx context.Context, cfg *config.Config) error {
 	if err := cfg.ValidateForServe(); err != nil {
 		return fmt.Errorf("config: %w", err)
@@ -371,23 +391,28 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		HashSecret: cfg.Auth.HashSecret,
 		Logger:     slog.Default(),
 	})
-	var store storage.Store
-	if cfg.Storage.Enabled() {
-		r2, err := storage.NewR2(storage.R2Config{
-			AccountID:       cfg.Storage.AccountID,
-			AccessKeyID:     cfg.Storage.AccessKeyID,
-			SecretAccessKey: cfg.Storage.SecretAccessKey,
-			Bucket:          cfg.Storage.Bucket,
-			Endpoint:        cfg.Storage.Endpoint,
-		})
+	store, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	if store == nil {
+		slog.Warn("R2_ACCOUNT_ID is empty: proof uploads are off")
+	}
+	var push notify.Sender
+	if cfg.FCMCredentials != "" {
+		fcm, err := notify.NewFCM(cfg.FCMCredentials)
 		if err != nil {
 			return err
 		}
-		store = r2
+		push = fcm
 	} else {
-		slog.Warn("R2_ACCOUNT_ID is empty: proof uploads are off")
+		slog.Warn("FCM_CREDENTIALS_BASE64 is empty: messages reach the inbox but aren't pushed")
 	}
-	contribs := contributions.NewService(contributions.Options{DB: pool, Store: store, Logger: slog.Default()})
+	inbox, err := notify.NewService(notify.Options{DB: pool, Push: push, Logger: slog.Default()})
+	if err != nil {
+		return err
+	}
+	contribs := contributions.NewService(contributions.Options{DB: pool, Store: store, Notify: inbox, Logger: slog.Default()})
 	boards := leaderboard.NewService(pool, nil)
 	secureCookies := cfg.Env != config.EnvDevelopment
 	handler, err := server.New(server.Deps{
@@ -398,6 +423,8 @@ func serve(ctx context.Context, cfg *config.Config) error {
 			MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
 			ContributionsHandlers: contributions.NewHandlers(contribs),
 			LeaderboardHandlers:   leaderboard.NewHandlers(boards),
+			NotifyHandlers:        notify.NewHandlers(inbox),
+			LearnHandlers:         learn.NewHandlers(learn.NewService(pool, store, nil)),
 		},
 		Auth: ids,
 		Admin: server.AdminHandlers{
@@ -423,7 +450,9 @@ func serve(ctx context.Context, cfg *config.Config) error {
 	}
 
 	// Not tied to ctx: a running job gets to finish during shutdown.
-	worker, err := jobs.New(pool, contribs, boards, slog.Default())
+	worker, err := jobs.New(jobs.Options{
+		DB: pool, Contributions: contribs, Leaderboard: boards, Notify: inbox, Logger: slog.Default(),
+	})
 	if err != nil {
 		return err
 	}

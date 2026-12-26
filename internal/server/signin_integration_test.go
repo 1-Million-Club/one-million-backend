@@ -10,7 +10,9 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
+	"github.com/1-Million-Club/one-million-backend/internal/learn"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
 )
@@ -28,11 +30,17 @@ func TestSignInOverHTTP(t *testing.T) {
 		DB: pool, Sender: sender,
 		TokenSecret: []byte(strings.Repeat("t", 32)), HashSecret: []byte(strings.Repeat("h", 32)),
 	})
+	inbox, err := notify.NewService(notify.Options{DB: pool})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, logs := newServer(t, server.Deps{DB: pool, Auth: ids, App: server.AppHandlers{
 		IdentityHandlers:      identity.NewHandlers(ids),
 		MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool})),
 		ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{DB: pool})),
 		LeaderboardHandlers:   leaderboard.NewHandlers(leaderboard.NewService(pool, nil)),
+		NotifyHandlers:        notify.NewHandlers(inbox),
+		LearnHandlers:         learn.NewHandlers(learn.NewService(pool, nil, nil)),
 	}})
 
 	decode := func(t *testing.T, body []byte, v any) {
@@ -134,6 +142,35 @@ func TestSignInOverHTTP(t *testing.T) {
 		t.Fatalf("upload without storage: %d %s", rec.Code, rec.Body.String())
 	}
 
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPut, "/api/v1/me/device", `{"token":"fcm-secret-token","platform":"ios"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("register device: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPatch, "/api/v1/me/notification-preferences", `{"monthlyNudge":false}`); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"monthlyNudge":false`) || !strings.Contains(rec.Body.String(), `"leaderboardFinal":true`) {
+		t.Fatalf("preferences: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/learn/items", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("learn: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/learn/items/"+entry.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("learn item: %d %s", rec.Code, rec.Body.String())
+	}
+	var noteID string
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO notification (member_id, type, title, body) SELECT id, 'monthly_nudge', 'T', 'B' FROM member RETURNING id`).Scan(&noteID); err != nil {
+		t.Fatal(err)
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/notifications", ""); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), noteID) || !strings.Contains(rec.Body.String(), `"unreadCount":1`) {
+		t.Fatalf("inbox: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/notifications/"+noteID+"/reads", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("read: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me/dashboard", ""); !strings.Contains(rec.Body.String(), `"unreadNotifications":0`) {
+		t.Fatalf("dashboard unread: %d %s", rec.Code, rec.Body.String())
+	}
+
 	rec = doAs(t, h, "", http.MethodPost, "/api/v1/auth/token-refreshes", `{"refreshToken":"`+sess.RefreshToken+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("refresh: %d %s", rec.Code, rec.Body.String())
@@ -148,7 +185,7 @@ func TestSignInOverHTTP(t *testing.T) {
 		t.Fatalf("refresh after logout: %d", rec.Code)
 	}
 
-	for _, secret := range []string{code, sess.AccessToken, sess.RefreshToken, verified.ClaimToken, "+233240000099"} {
+	for _, secret := range []string{code, sess.AccessToken, sess.RefreshToken, verified.ClaimToken, "+233240000099", "fcm-secret-token"} {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("the log contains a code, token or phone number")
 		}

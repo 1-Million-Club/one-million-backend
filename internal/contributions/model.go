@@ -14,6 +14,7 @@ import (
 
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
 )
@@ -112,6 +113,7 @@ type Service struct {
 	db      *pgxpool.Pool
 	store   storage.Store
 	pdfText PDFText
+	notify  *notify.Service
 	boards  *leaderboard.Service
 	now     func() time.Time
 	log     *slog.Logger
@@ -123,6 +125,7 @@ type Options struct {
 	DB      *pgxpool.Pool
 	Store   storage.Store
 	PDFText PDFText
+	Notify  *notify.Service // nil tells members nothing; for tests
 	Logger  *slog.Logger
 	Now     func() time.Time
 }
@@ -138,7 +141,7 @@ func NewService(o Options) *Service {
 	if o.PDFText == nil {
 		o.PDFText = PDFToText
 	}
-	return &Service{db: o.DB, store: o.Store, pdfText: o.PDFText, boards: leaderboard.NewService(o.DB, o.Now), now: o.Now, log: o.Logger}
+	return &Service{db: o.DB, store: o.Store, pdfText: o.PDFText, notify: o.Notify, boards: leaderboard.NewService(o.DB, o.Now), now: o.Now, log: o.Logger}
 }
 
 func (s *Service) today() time.Time {

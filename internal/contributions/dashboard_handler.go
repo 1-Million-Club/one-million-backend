@@ -32,8 +32,9 @@ func (h *Handlers) GetDashboard(ctx context.Context, _ appapi.GetDashboardReques
 		ThisMonth: appapi.MonthProgress{
 			Month: apiMonth(d.ThisMonth.Month), Counted: ghs(d.ThisMonth.Counted()), Approved: ghs(d.ThisMonth.Approved), Ranked: &d.Ranked,
 		},
-		LastSixMonths:  make([]appapi.MonthTotals, len(d.LastSix)),
-		NeedsAttention: make([]appapi.Contribution, len(d.NeedsAttention)),
+		LastSixMonths:       make([]appapi.MonthTotals, len(d.LastSix)),
+		NeedsAttention:      make([]appapi.Contribution, len(d.NeedsAttention)),
+		UnreadNotifications: d.Unread,
 	}
 	if d.Share != nil {
 		share := ghs(*d.Share)

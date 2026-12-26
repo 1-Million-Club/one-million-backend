@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/1-Million-Club/one-million-backend/internal/members"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
 
@@ -215,32 +216,49 @@ func movement(before, now int) Movement {
 }
 
 // Lock stores last month's board once the 5th has come, and returns how many
-// members it ranked. It does nothing if the month is already locked.
-func (s *Service) Lock(ctx context.Context) (int, error) {
+// members it ranked. Each of them gets a message with their result. It does
+// nothing if the month is already locked.
+func (s *Service) Lock(ctx context.Context, inbox *notify.Service) (int, error) {
 	now := s.now()
 	month := monthOf(now).AddDate(0, -1, 0)
 	if now.Before(locksAt(month)) {
 		return 0, nil
 	}
-	var n int64
+	n := 0
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var done bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM leaderboard_result WHERE month = $1)`, month).Scan(&done); err != nil || done {
 			return err
 		}
 		// Nobody gets a medal for a month they put nothing in.
-		tag, err := tx.Exec(ctx,
+		rows, err := tx.Query(ctx,
 			`INSERT INTO leaderboard_result (cohort_id, month, member_id, rank, pace_bp, medal, locked_at)
 			 SELECT cohort_id, $1, member_id, rank, pace_bp,
 			        CASE WHEN pace_bp > 0 THEN (ARRAY['gold', 'silver', 'bronze'])[rank] END, $3
-			 FROM (`+ranked+`) r`, month, monthEnd(month), now)
-		n = tag.RowsAffected()
+			 FROM (`+ranked+`) r
+			 RETURNING member_id, rank, coalesce(medal, '')`, month, monthEnd(month), now)
+		if err != nil {
+			return err
+		}
+		messages, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (notify.Message, error) {
+			var (
+				memberID, medal string
+				rank            int
+			)
+			err := r.Scan(&memberID, &rank, &medal)
+			return notify.BoardFinal(memberID, month, rank, medal), err
+		})
+		if err != nil {
+			return err
+		}
+		n = len(messages)
+		_, err = inbox.Create(ctx, tx, messages...)
 		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("leaderboard: locking: %w", err)
 	}
-	return int(n), nil
+	return n, nil
 }
 
 // Impact is what one approved entry did to the member's rank.

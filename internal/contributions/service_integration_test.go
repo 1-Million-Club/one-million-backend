@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
+	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 	"github.com/1-Million-Club/one-million-backend/internal/storage"
 	"github.com/1-Million-Club/one-million-backend/internal/testdb"
@@ -34,9 +35,13 @@ func setup(t *testing.T) harness {
 	pool := testdb.New(t)
 	store := &storage.Fake{}
 	var extracted []string
+	now := func() time.Time { return today.Add(10 * time.Hour) }
+	inbox, err := notify.NewService(notify.Options{DB: pool, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc := contributions.NewService(contributions.Options{
-		DB: pool, Store: store,
-		Now: func() time.Time { return today.Add(10 * time.Hour) },
+		DB: pool, Store: store, Notify: inbox, Now: now,
 		PDFText: func(_ context.Context, r io.Reader) (string, error) {
 			b, _ := io.ReadAll(r)
 			extracted = append(extracted, string(b))

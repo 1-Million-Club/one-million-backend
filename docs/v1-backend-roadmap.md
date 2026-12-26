@@ -224,7 +224,7 @@ The contract is `api/app.yaml` for the mobile app and `api/admin.yaml` for the r
 | `GET /evidence/{id}/view-url` | 5-minute link to own file |
 | `GET /leaderboard?month=` | Own cohort by monthly pace: rank, movement, medal, `displayName`, `avatarSeed`, live or locked. No amounts |
 | `GET /institutions` | Suggestions |
-| `PUT /me/devices/{token}`, `PATCH /me/notification-preferences` | Push (after beta) |
+| `PUT /me/device`, `GET`/`PATCH /me/notification-preferences` | Push (after beta) |
 | `GET /notifications`, `POST /notifications/{id}/reads` | The bell inbox |
 | `GET /learn/items`, `GET /learn/items/{id}` | Learn catalogue and materials (after beta) |
 

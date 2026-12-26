@@ -135,3 +135,38 @@ func (StrictUnimplemented) GetTarget(context.Context, GetTargetRequestObject) (G
 func (StrictUnimplemented) SetTarget(context.Context, SetTargetRequestObject) (SetTargetResponseObject, error) {
 	return nil, httpx.ErrNotImplemented
 }
+
+// RegisterDevice isn't built yet.
+func (StrictUnimplemented) RegisterDevice(context.Context, RegisterDeviceRequestObject) (RegisterDeviceResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// GetNotificationPreferences isn't built yet.
+func (StrictUnimplemented) GetNotificationPreferences(context.Context, GetNotificationPreferencesRequestObject) (GetNotificationPreferencesResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// UpdateNotificationPreferences isn't built yet.
+func (StrictUnimplemented) UpdateNotificationPreferences(context.Context, UpdateNotificationPreferencesRequestObject) (UpdateNotificationPreferencesResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// ListNotifications isn't built yet.
+func (StrictUnimplemented) ListNotifications(context.Context, ListNotificationsRequestObject) (ListNotificationsResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// ReadNotification isn't built yet.
+func (StrictUnimplemented) ReadNotification(context.Context, ReadNotificationRequestObject) (ReadNotificationResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// ListLearnItems isn't built yet.
+func (StrictUnimplemented) ListLearnItems(context.Context, ListLearnItemsRequestObject) (ListLearnItemsResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// GetLearnItem isn't built yet.
+func (StrictUnimplemented) GetLearnItem(context.Context, GetLearnItemRequestObject) (GetLearnItemResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}

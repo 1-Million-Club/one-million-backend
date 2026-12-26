@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -90,6 +91,16 @@ func (r *R2) PresignPut(ctx context.Context, key, contentType string, size int64
 		return Presigned{}, fmt.Errorf("storage: presigning upload: %w", err)
 	}
 	return Presigned{URL: req.URL, Method: req.Method, Headers: headers(req.SignedHeader), ExpiresAt: time.Now().Add(ttl)}, nil
+}
+
+// Save uploads an object directly.
+func (r *R2) Save(ctx context.Context, key, contentType string, data []byte) error {
+	if _, err := r.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(r.bucket), Key: aws.String(key), ContentType: aws.String(contentType), Body: bytes.NewReader(data),
+	}); err != nil {
+		return fmt.Errorf("storage: saving: %w", err)
+	}
+	return nil
 }
 
 // PresignGet signs a read link.
