@@ -160,3 +160,13 @@ func (StrictUnimplemented) ListNotifications(context.Context, ListNotificationsR
 func (StrictUnimplemented) ReadNotification(context.Context, ReadNotificationRequestObject) (ReadNotificationResponseObject, error) {
 	return nil, httpx.ErrNotImplemented
 }
+
+// ListLearnItems isn't built yet.
+func (StrictUnimplemented) ListLearnItems(context.Context, ListLearnItemsRequestObject) (ListLearnItemsResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
+// GetLearnItem isn't built yet.
+func (StrictUnimplemented) GetLearnItem(context.Context, GetLearnItemRequestObject) (GetLearnItemResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}

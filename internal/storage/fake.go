@@ -59,6 +59,12 @@ func (f *Fake) Open(_ context.Context, key string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
+// Save stores an object.
+func (f *Fake) Save(_ context.Context, key, _ string, data []byte) error {
+	f.Put(key, data)
+	return nil
+}
+
 // Delete removes a stored object.
 func (f *Fake) Delete(_ context.Context, key string) error {
 	f.mu.Lock()

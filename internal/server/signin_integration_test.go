@@ -10,6 +10,7 @@ import (
 	"github.com/1-Million-Club/one-million-backend/internal/contributions"
 	"github.com/1-Million-Club/one-million-backend/internal/identity"
 	"github.com/1-Million-Club/one-million-backend/internal/leaderboard"
+	"github.com/1-Million-Club/one-million-backend/internal/learn"
 	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/notify"
 	"github.com/1-Million-Club/one-million-backend/internal/server"
@@ -39,6 +40,7 @@ func TestSignInOverHTTP(t *testing.T) {
 		ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{DB: pool})),
 		LeaderboardHandlers:   leaderboard.NewHandlers(leaderboard.NewService(pool, nil)),
 		NotifyHandlers:        notify.NewHandlers(inbox),
+		LearnHandlers:         learn.NewHandlers(learn.NewService(pool, nil, nil)),
 	}})
 
 	decode := func(t *testing.T, body []byte, v any) {
@@ -146,6 +148,12 @@ func TestSignInOverHTTP(t *testing.T) {
 	if rec = doAs(t, h, sess.AccessToken, http.MethodPatch, "/api/v1/me/notification-preferences", `{"monthlyNudge":false}`); rec.Code != http.StatusOK ||
 		!strings.Contains(rec.Body.String(), `"monthlyNudge":false`) || !strings.Contains(rec.Body.String(), `"leaderboardFinal":true`) {
 		t.Fatalf("preferences: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/learn/items", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("learn: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/learn/items/"+entry.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("learn item: %d %s", rec.Code, rec.Body.String())
 	}
 	var noteID string
 	if err := pool.QueryRow(context.Background(),

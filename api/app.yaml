@@ -31,6 +31,7 @@ tags:
   - name: evidence
   - name: leaderboard
   - name: notifications
+  - name: learn
 
 paths:
   /auth/otp-requests:
@@ -330,6 +331,42 @@ paths:
       summary: Mark one as read
       responses:
         '204': { description: Read }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /learn/items:
+    get:
+      tags: [learn]
+      operationId: listLearnItems
+      summary: The Learn catalogue
+      description: |
+        Videos for every active member, plus those for the member's cohort,
+        ordered by category and then place. Empty for lapsed members. Watch
+        progress stays on the phone.
+      responses:
+        '200':
+          description: The catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LearnItemList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /learn/items/{learnItemId}:
+    parameters:
+      - name: learnItemId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [learn]
+      operationId: getLearnItem
+      summary: One video with its materials
+      responses:
+        '200':
+          description: The video
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LearnItemDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -867,6 +904,50 @@ components:
         unreadNotifications:
           type: integer
           description: For the bell
+
+    LearnItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LearnItem' }
+
+    LearnItem:
+      type: object
+      required: [id, category, title, youtubeId, durationSeconds]
+      properties:
+        id: { type: string, format: uuid }
+        category: { type: string, example: Investing basics }
+        title: { type: string }
+        presenter: { type: string }
+        description: { type: string }
+        youtubeId: { type: string, example: dQw4w9WgXcQ }
+        durationSeconds: { type: integer }
+
+    LearnItemDetail:
+      type: object
+      required: [item, materials]
+      properties:
+        item: { $ref: '#/components/schemas/LearnItem' }
+        materials:
+          type: array
+          items: { $ref: '#/components/schemas/LearnMaterial' }
+
+    LearnMaterial:
+      type: object
+      required: [id, title, kind, url]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        kind:
+          type: string
+          enum: [link, file]
+        url: { type: string, format: uri }
+        urlExpiresAt:
+          type: string
+          format: date-time
+          description: Files only. Fetch the item again for a new link after this
 
     DeviceInput:
       type: object

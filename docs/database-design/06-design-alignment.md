@@ -196,6 +196,12 @@ Settled while building area 14:
 
 Index: `learn_item (category, position) where published_at is not null`.
 
+Settled while building area 16:
+
+- Lapsed members get an empty catalogue, and "every active member" means active this year.
+- `onemc learn` manages the catalogue from the command line. New items stay hidden until published.
+- Files are PDF, JPEG or PNG, up to 20 MB, under `learn/` in the same private bucket as proof files. Members get 5-minute links.
+
 ## DB-39. History filters
 
 `GET /contributions` takes `from`, `to`, `type`, `status` and `sort` (`date_desc`, `date_asc`, `amount_desc`, `amount_asc`). The app turns "this month" and "last month" into dates. The existing `(member_id, contribution_date desc, id desc)` index serves both date sorts. Amount sorts run over one member's rows, so they don't need an index.

@@ -59,6 +59,19 @@ func TestR2_AgainstS3Server(t *testing.T) {
 	}
 	t.Logf("signed headers: %v", p.Headers)
 
+	t.Run("the server saves a file itself", func(t *testing.T) {
+		saved := key + "-saved"
+		if err := store.Save(ctx, saved, "application/pdf", file); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := store.Head(ctx, saved); err != nil || o.Size != int64(len(file)) {
+			t.Errorf("saved %+v, %v", o, err)
+		}
+		if err := store.Delete(ctx, saved); err != nil {
+			t.Error(err)
+		}
+	})
+
 	t.Run("a different file of the same size is refused", func(t *testing.T) {
 		other := bytes.Repeat([]byte("forge "), 200)
 		if code := put(t, p, other); code < 400 {
