@@ -223,7 +223,8 @@ func TestCreate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.Status != "pending" || len(c.Evidence) != 1 || !c.Evidence[0].Available {
+		if c.Status != "pending" || len(c.Evidence) != 1 || !c.Evidence[0].Available ||
+			c.Evidence[0].SizeBytes != len("proof for pending") {
 			t.Errorf("got %+v", c)
 		}
 		if n := h.count(t, `SELECT count(*) FROM review WHERE contribution_id = $1 AND round = 1 AND decided_at IS NULL`, c.ID); n != 1 {

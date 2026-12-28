@@ -29,18 +29,14 @@ func principal(ctx context.Context) (Principal, error) {
 }
 
 // Handlers serve the sign-in and claim operations of api/app.yaml.
-type Handlers struct{ svc *Service }
+type Handlers struct {
+	svc    *Service
+	secure bool
+}
 
-// NewHandlers wraps a Service.
-func NewHandlers(svc *Service) *Handlers { return &Handlers{svc: svc} }
-
-func session(t Tokens) appapi.Session {
-	return appapi.Session{
-		AccessToken:      t.AccessToken,
-		AccessExpiresAt:  t.AccessExpiresAt,
-		RefreshToken:     t.RefreshToken,
-		SessionExpiresAt: t.SessionExpiresAt,
-	}
+// NewHandlers wraps a Service. secureCookies is false only for local http.
+func NewHandlers(svc *Service, secureCookies bool) *Handlers {
+	return &Handlers{svc: svc, secure: secureCookies}
 }
 
 // RequestOtp sends a code.
@@ -63,23 +59,40 @@ func (h *Handlers) VerifyOtp(ctx context.Context, req appapi.VerifyOtpRequestObj
 		return nil, err
 	}
 	if v.Session != nil {
-		s := session(*v.Session)
-		return appapi.VerifyOtp200JSONResponse{Outcome: "signed_in", Session: &s}, nil
+		s, cookie := h.session(v.Session, req.Params.XClient != nil)
+		return appapi.VerifyOtp200JSONResponse{
+			Body:    appapi.OtpVerificationResult{Outcome: "signed_in", Session: &s},
+			Headers: appapi.VerifyOtp200ResponseHeaders{SetCookie: cookie},
+		}, nil
 	}
 	secs := int(ClaimTTL.Seconds())
-	return appapi.VerifyOtp200JSONResponse{Outcome: "claim_required", ClaimToken: &v.ClaimToken, ClaimExpiresInSeconds: &secs}, nil
+	return appapi.VerifyOtp200JSONResponse{Body: appapi.OtpVerificationResult{
+		Outcome: "claim_required", ClaimToken: &v.ClaimToken, ClaimExpiresInSeconds: &secs,
+	}}, nil
 }
 
-// RefreshTokens rotates the refresh token.
+// RefreshTokens rotates the refresh token. A token that came in the cookie
+// only ever goes back in the cookie, so a script can't ask for it as JSON.
 func (h *Handlers) RefreshTokens(ctx context.Context, req appapi.RefreshTokensRequestObject) (appapi.RefreshTokensResponseObject, error) {
-	t, err := h.svc.Refresh(ctx, req.Body.RefreshToken)
+	var token string
+	browser := req.Params.XClient != nil
+	switch {
+	case req.Body != nil:
+		token = req.Body.RefreshToken
+	case req.Params.OnemcRefresh != nil:
+		token, browser = *req.Params.OnemcRefresh, true
+	default:
+		return nil, ErrUnauthorized
+	}
+	t, err := h.svc.Refresh(ctx, token)
 	if err != nil {
 		return nil, err
 	}
-	return appapi.RefreshTokens200JSONResponse(session(t)), nil
+	body, cookie := h.session(&t, browser)
+	return appapi.RefreshTokens200JSONResponse{Body: body, Headers: appapi.RefreshTokens200ResponseHeaders{SetCookie: cookie}}, nil
 }
 
-// Logout ends the current session.
+// Logout ends the current session and clears the browser's cookie.
 func (h *Handlers) Logout(ctx context.Context, _ appapi.LogoutRequestObject) (appapi.LogoutResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
@@ -88,7 +101,7 @@ func (h *Handlers) Logout(ctx context.Context, _ appapi.LogoutRequestObject) (ap
 	if err := h.svc.Logout(ctx, p); err != nil {
 		return nil, err
 	}
-	return appapi.Logout204Response{}, nil
+	return appapi.Logout204Response{Headers: appapi.Logout204ResponseHeaders{SetCookie: h.refreshCookie("", -1)}}, nil
 }
 
 // GetClaim shows the membership to confirm.
@@ -109,7 +122,7 @@ func (h *Handlers) GetClaim(ctx context.Context, _ appapi.GetClaimRequestObject)
 }
 
 // ConfirmClaim claims the account and signs in.
-func (h *Handlers) ConfirmClaim(ctx context.Context, _ appapi.ConfirmClaimRequestObject) (appapi.ConfirmClaimResponseObject, error) {
+func (h *Handlers) ConfirmClaim(ctx context.Context, req appapi.ConfirmClaimRequestObject) (appapi.ConfirmClaimResponseObject, error) {
 	p, err := principal(ctx)
 	if err != nil {
 		return nil, err
@@ -118,7 +131,8 @@ func (h *Handlers) ConfirmClaim(ctx context.Context, _ appapi.ConfirmClaimReques
 	if err != nil {
 		return nil, err
 	}
-	return appapi.ConfirmClaim200JSONResponse(session(t)), nil
+	body, cookie := h.session(&t, req.Params.XClient != nil)
+	return appapi.ConfirmClaim200JSONResponse{Body: body, Headers: appapi.ConfirmClaim200ResponseHeaders{SetCookie: cookie}}, nil
 }
 
 // DisputeClaim stops the claim and flags the account.

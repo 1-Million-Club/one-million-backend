@@ -192,6 +192,7 @@ Settled while building area 14:
 | `kind` | `text` | `CHECK (kind in ('link', 'file'))` |
 | `url` | `text` | For links |
 | `object_key` | `text` | For files in R2. `CHECK ((kind = 'link') = (url is not null))` |
+| `mime_type`, `size_bytes` | `text`, `integer` | Files only, so the app can show "PDF, 2 MB" |
 | `position` | `integer` | |
 
 Index: `learn_item (category, position) where published_at is not null`.

@@ -167,7 +167,7 @@ func TestLock(t *testing.T) {
 	}
 
 	for name, want := range map[string]string{"Ama": "You won gold in January.", "Yaw": "You finished #4 in January."} {
-		p, err := f.inbox.List(t.Context(), f.ids[name], "", 0)
+		p, err := f.inbox.List(t.Context(), f.ids[name], "", 0, notify.Filter{})
 		if err != nil || len(p.Items) != 1 || p.Items[0].Body != want || !p.Items[0].Month.Equal(jan) {
 			t.Errorf("%s's inbox: %+v, %v", name, p.Items, err)
 		}
@@ -198,7 +198,7 @@ func TestImpact(t *testing.T) {
 	}
 	f.add("Esi", 600, date(2027, 3, 2), "approved") // third to second
 	got, err := f.svc.Impact(t.Context(), f.ids["Esi"], date(2027, 3, 2), 60_000)
-	if err != nil || got == nil || got.Before != 3 || got.After != 2 || !got.Month.Equal(date(2027, 3, 1)) {
+	if err != nil || got == nil || got.Before != 3 || got.After != 2 || got.Badge != "winged" || !got.Month.Equal(date(2027, 3, 1)) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	f.now = date(2027, 4, 5)

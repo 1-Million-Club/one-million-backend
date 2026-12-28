@@ -156,6 +156,11 @@ func (StrictUnimplemented) ListNotifications(context.Context, ListNotificationsR
 	return nil, httpx.ErrNotImplemented
 }
 
+// ReadAllNotifications isn't built yet.
+func (StrictUnimplemented) ReadAllNotifications(context.Context, ReadAllNotificationsRequestObject) (ReadAllNotificationsResponseObject, error) {
+	return nil, httpx.ErrNotImplemented
+}
+
 // ReadNotification isn't built yet.
 func (StrictUnimplemented) ReadNotification(context.Context, ReadNotificationRequestObject) (ReadNotificationResponseObject, error) {
 	return nil, httpx.ErrNotImplemented

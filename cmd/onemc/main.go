@@ -419,7 +419,7 @@ func serve(ctx context.Context, cfg *config.Config) error {
 		Logger: slog.Default(),
 		DB:     pool,
 		App: server.AppHandlers{
-			IdentityHandlers:      identity.NewHandlers(ids),
+			IdentityHandlers:      identity.NewHandlers(ids, secureCookies),
 			MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool, Logger: slog.Default()})),
 			ContributionsHandlers: contributions.NewHandlers(contribs),
 			LeaderboardHandlers:   leaderboard.NewHandlers(boards),

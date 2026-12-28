@@ -461,6 +461,8 @@ Index: `(category, position) where published_at is not null` — the Learn scree
 | `kind` | `text` | `CHECK (kind in ('link', 'file'))` | |
 | `url` | `text` | links only | |
 | `object_key` | `text` | files in R2 only | |
+| `mime_type` | `text` | files only; null on files attached before `00016` | |
+| `size_bytes` | `integer` | as `mime_type`; above zero | |
 | `position` | `integer` | not null | |
 
 `CHECK ((kind = 'link') = (url is not null))`. Index: `(learn_item_id, position)`.

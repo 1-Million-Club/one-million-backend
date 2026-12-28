@@ -116,6 +116,15 @@ func TestLearn(t *testing.T) {
 		!strings.Contains(materials[1].URL, "learn/"+file) || materials[1].ExpiresAt.IsZero() {
 		t.Errorf("materials %+v", materials)
 	}
+	if m := materials[0]; m.MimeType != nil || m.SizeBytes != nil || m.CreatedAt.IsZero() {
+		t.Errorf("link details %+v", m)
+	}
+	if m := materials[1]; m.MimeType == nil || *m.MimeType != "application/pdf" || m.SizeBytes == nil || *m.SizeBytes != len("%PDF-1.7 notes") {
+		t.Errorf("file details %+v", m)
+	}
+	if want := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC); !item.PublishedAt.Equal(want) {
+		t.Errorf("published %v", item.PublishedAt)
+	}
 	if rows, err := svc.All(ctx); err != nil || len(rows) != 6 || rows[0].Title != "First" || rows[2].Material != "file" {
 		t.Errorf("list %+v, %v", rows, err)
 	}

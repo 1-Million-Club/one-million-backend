@@ -34,6 +34,7 @@ type Item struct {
 	Presenter, Description *string
 	YouTubeID              string
 	DurationSeconds        int
+	PublishedAt            time.Time
 }
 
 // Material goes with a video.
@@ -41,6 +42,9 @@ type Material struct {
 	ID, Title, Kind string
 	URL             string
 	ExpiresAt       time.Time // files only: when the link stops working
+	MimeType        *string   // files only
+	SizeBytes       *int      // files only
+	CreatedAt       time.Time
 }
 
 // Service reads and manages the catalogue. Store may be nil when R2 isn't
@@ -62,7 +66,7 @@ func NewService(db *pgxpool.Pool, store storage.Store, now func() time.Time) *Se
 // visible selects what a member ($1) may see in a year ($2): published items
 // for everyone or for that year's cohort, and only if they're active in it.
 const visible = `
-	SELECT i.id, i.category, i.title, i.presenter, i.description, i.youtube_id, i.duration_seconds
+	SELECT i.id, i.category, i.title, i.presenter, i.description, i.youtube_id, i.duration_seconds, i.published_at
 	FROM learn_item i
 	JOIN cohort c ON c.year = $2
 	JOIN membership_period p ON p.cohort_id = c.id AND p.member_id = $1 AND p.status = 'active'
@@ -94,13 +98,13 @@ func (s *Service) Get(ctx context.Context, memberID, id string) (Item, []Materia
 	}
 
 	rows, err = s.db.Query(ctx,
-		`SELECT id, title, kind, coalesce(url, object_key) FROM learn_material WHERE learn_item_id = $1 ORDER BY position, id`, id)
+		`SELECT id, title, kind, coalesce(url, object_key), mime_type, size_bytes, created_at FROM learn_material WHERE learn_item_id = $1 ORDER BY position, id`, id)
 	if err != nil {
 		return Item{}, nil, err
 	}
 	materials, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Material, error) {
 		var m Material
-		return m, r.Scan(&m.ID, &m.Title, &m.Kind, &m.URL)
+		return m, r.Scan(&m.ID, &m.Title, &m.Kind, &m.URL, &m.MimeType, &m.SizeBytes, &m.CreatedAt)
 	})
 	if err != nil {
 		return Item{}, nil, err

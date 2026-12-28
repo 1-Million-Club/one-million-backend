@@ -35,7 +35,7 @@ func TestSignInOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, logs := newServer(t, server.Deps{DB: pool, Auth: ids, App: server.AppHandlers{
-		IdentityHandlers:      identity.NewHandlers(ids),
+		IdentityHandlers:      identity.NewHandlers(ids, true),
 		MembersHandlers:       members.NewHandlers(members.NewService(members.Options{DB: pool})),
 		ContributionsHandlers: contributions.NewHandlers(contributions.NewService(contributions.Options{DB: pool})),
 		LeaderboardHandlers:   leaderboard.NewHandlers(leaderboard.NewService(pool, nil)),
@@ -82,7 +82,8 @@ func TestSignInOverHTTP(t *testing.T) {
 	}
 
 	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me", ""); rec.Code != http.StatusOK ||
-		!strings.Contains(rec.Body.String(), `"displayName":"Steady Kente 99"`) || strings.Contains(rec.Body.String(), "Test Member") {
+		!strings.Contains(rec.Body.String(), `"displayName":"Steady Kente 99"`) || strings.Contains(rec.Body.String(), "Test Member") ||
+		!strings.Contains(rec.Body.String(), `"phone":"+233240000099"`) {
 		t.Fatalf("me: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec = doAs(t, h, sess.AccessToken, http.MethodPatch, "/api/v1/me", `{"username":"Kola 7","showRealName":true}`); rec.Code != http.StatusOK ||
@@ -166,6 +167,20 @@ func TestSignInOverHTTP(t *testing.T) {
 	}
 	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/notifications/"+noteID+"/reads", ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("read: %d %s", rec.Code, rec.Body.String())
+	}
+	for query, want := range map[string]int{
+		"?status=read": 1, "?status=unread": 0, "?from=2000-01-01&to=2000-01-02": 0, "?from=2000-01-01": 1,
+	} {
+		if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/notifications"+query, ""); rec.Code != http.StatusOK ||
+			strings.Count(rec.Body.String(), noteID) != want {
+			t.Fatalf("inbox %s: %d %s", query, rec.Code, rec.Body.String())
+		}
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/notifications?status=old", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad status: %d", rec.Code)
+	}
+	if rec = doAs(t, h, sess.AccessToken, http.MethodPost, "/api/v1/notifications/reads", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("read all: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec = doAs(t, h, sess.AccessToken, http.MethodGet, "/api/v1/me/dashboard", ""); !strings.Contains(rec.Body.String(), `"unreadNotifications":0`) {
 		t.Fatalf("dashboard unread: %d %s", rec.Code, rec.Body.String())

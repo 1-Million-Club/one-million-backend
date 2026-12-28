@@ -24,7 +24,7 @@ func memberID(ctx context.Context) (string, error) {
 func toAPI(i *Item) (appapi.LearnItem, error) {
 	out := appapi.LearnItem{
 		Category: i.Category, Title: i.Title, Presenter: i.Presenter, Description: i.Description,
-		YoutubeId: i.YouTubeID, DurationSeconds: i.DurationSeconds,
+		YoutubeId: i.YouTubeID, DurationSeconds: i.DurationSeconds, PublishedAt: i.PublishedAt,
 	}
 	return out, out.Id.UnmarshalText([]byte(i.ID))
 }
@@ -66,6 +66,7 @@ func (h *Handlers) GetLearnItem(ctx context.Context, req appapi.GetLearnItemRequ
 		m := &materials[i]
 		a := &out.Materials[i]
 		a.Title, a.Kind, a.Url = m.Title, appapi.LearnMaterialKind(m.Kind), m.URL
+		a.MimeType, a.SizeBytes, a.CreatedAt = m.MimeType, m.SizeBytes, m.CreatedAt
 		if !m.ExpiresAt.IsZero() {
 			a.UrlExpiresAt = &m.ExpiresAt
 		}

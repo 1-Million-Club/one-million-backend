@@ -166,13 +166,19 @@ func (s *Service) Publish(ctx context.Context, id string, show bool) error {
 }
 
 const insertMaterial = `
-	INSERT INTO learn_material (id, learn_item_id, title, kind, url, object_key, position)
-	SELECT $1, i.id, $3, $4, nullif($5, ''), nullif($6, ''),
+	INSERT INTO learn_material (id, learn_item_id, title, kind, url, object_key, mime_type, size_bytes, position)
+	SELECT $1, i.id, $3, $4, nullif($5, ''), nullif($6, ''), nullif($7, ''), nullif($8, 0),
 	       (SELECT coalesce(max(position), 0) + 1 FROM learn_material WHERE learn_item_id = i.id)
 	FROM learn_item i WHERE i.id = $2`
 
-func (s *Service) attach(ctx context.Context, id, itemID, title, kind, link, key string) error {
-	tag, err := s.db.Exec(ctx, insertMaterial, id, itemID, strings.TrimSpace(title), kind, link, key)
+// file is what's stored in the bucket. Links leave it empty.
+type file struct {
+	key, mimeType string
+	size          int
+}
+
+func (s *Service) attach(ctx context.Context, id, itemID, title, kind, link string, f file) error {
+	tag, err := s.db.Exec(ctx, insertMaterial, id, itemID, strings.TrimSpace(title), kind, link, f.key, f.mimeType, f.size)
 	if err != nil {
 		return explain(err)
 	}
@@ -189,7 +195,7 @@ func (s *Service) AttachLink(ctx context.Context, itemID, title, link string) (s
 		return "", errors.New("a link must start with https://")
 	}
 	id := uuid.NewString()
-	return id, s.attach(ctx, id, itemID, title, kindLink, link, "")
+	return id, s.attach(ctx, id, itemID, title, kindLink, link, file{})
 }
 
 // AttachFile uploads a file and adds it to an item.
@@ -209,7 +215,7 @@ func (s *Service) AttachFile(ctx context.Context, itemID, title string, data []b
 	if err := s.store.Save(ctx, key, contentType, data); err != nil {
 		return "", err
 	}
-	if err := s.attach(ctx, id, itemID, title, kindFile, "", key); err != nil {
+	if err := s.attach(ctx, id, itemID, title, kindFile, "", file{key: key, mimeType: contentType, size: len(data)}); err != nil {
 		return "", errors.Join(err, s.store.Delete(ctx, key))
 	}
 	return id, nil
