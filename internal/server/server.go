@@ -40,7 +40,8 @@ type Deps struct {
 	Admin     adminapi.StrictServerInterface
 	Auth      Authenticator      // checks member and claim tokens
 	AdminAuth AdminAuthenticator // checks reviewer session cookies
-	// SecureCookies marks the admin cookie Secure. Off only for local http.
+	// SecureCookies marks the admin cookie Secure; identity.NewHandlers has
+	// its own for the member cookie. Off only for local http.
 	SecureCookies bool
 	// TrustProxy takes the client IP from X-Real-Ip, which Traefik sets.
 	// Leave it off unless a proxy we run is in front.

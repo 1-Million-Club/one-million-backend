@@ -18,6 +18,7 @@ import (
 const (
 	lockDay     = 5
 	basisPoints = 10_000
+	lastWinged  = 7
 )
 
 // Movement is how a rank compares with last month's.
@@ -30,6 +31,19 @@ const (
 	Same Movement = "same"
 	New  Movement = "new"
 )
+
+// badge is the picture beside a rank: winged down to 7th, grey after it, and
+// none for a member with nothing approved.
+func badge(rank, paceBP int) string {
+	switch {
+	case paceBP <= 0:
+		return ""
+	case rank <= lastWinged:
+		return "winged"
+	default:
+		return "grey"
+	}
+}
 
 // Entry is one member's place on a board.
 type Entry struct {
@@ -44,6 +58,9 @@ type Entry struct {
 
 	approved, share int64 // live boards only, for Impact
 }
+
+// Badge is the picture beside this entry, or "".
+func (e *Entry) Badge() string { return badge(e.Rank, e.PaceBP) }
 
 // Board is one month's ranking.
 type Board struct {
@@ -265,6 +282,7 @@ func (s *Service) Lock(ctx context.Context, inbox *notify.Service) (int, error) 
 type Impact struct {
 	Month         time.Time
 	Before, After int
+	Badge         string // beside the new rank
 }
 
 // Impact compares the member's rank with and without one approved entry. It
@@ -284,7 +302,7 @@ func (s *Service) Impact(ctx context.Context, memberID string, date time.Time, a
 			continue
 		}
 		without := int((me.approved - amountMinor) * basisPoints / me.share)
-		out := &Impact{Month: month, Before: 1, After: me.Rank}
+		out := &Impact{Month: month, Before: 1, After: me.Rank, Badge: me.Badge()}
 		for j := range entries {
 			if j != i && entries[j].PaceBP > without {
 				out.Before++

@@ -16,6 +16,9 @@ info:
     - Creates accept an `Idempotency-Key` header (a UUID). A retry with the same
       key returns the first response.
     - Authenticated responses are `Cache-Control: no-store`.
+    - Browsers send `X-Client: web` when they sign in. The refresh token then
+      comes in an `HttpOnly` cookie and never in the JSON. Phone apps leave the
+      header out and get it in the JSON.
 servers:
   - url: https://api.1mc.app/api/v1
     description: Production (host to be confirmed)
@@ -69,6 +72,8 @@ paths:
         gets a short claim token instead, and must confirm their membership
         before they get a session.
       security: []
+      parameters:
+        - $ref: '#/components/parameters/ClientKind'
       requestBody:
         required: true
         content:
@@ -77,6 +82,10 @@ paths:
       responses:
         '200':
           description: Code accepted
+          headers:
+            Set-Cookie:
+              description: The refresh token, for browsers only
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OtpVerificationResult' }
@@ -92,15 +101,27 @@ paths:
       description: |
         Refresh tokens rotate. Using an old one again ends the whole session.
         Sessions last a fixed 5 days, after which the member signs in again.
+        Phone apps send the token in the body. Browsers send no body: the token
+        is read from the cookie, and the new one goes back into it.
       security: []
+      parameters:
+        - $ref: '#/components/parameters/ClientKind'
+        - name: onemc_refresh
+          in: cookie
+          description: Set by the API and sent by the browser
+          schema: { type: string }
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshInput' }
       responses:
         '200':
           description: New tokens
+          headers:
+            Set-Cookie:
+              description: The refresh token, for browsers only
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
@@ -112,7 +133,12 @@ paths:
       operationId: logout
       summary: End this session
       responses:
-        '204': { description: Signed out }
+        '204':
+          description: Signed out
+          headers:
+            Set-Cookie:
+              description: Clears the refresh cookie
+              schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /claim:
@@ -139,9 +165,15 @@ paths:
       description: Claims the account and starts a normal session.
       security:
         - claimToken: []
+      parameters:
+        - $ref: '#/components/parameters/ClientKind'
       responses:
         '200':
           description: Claimed
+          headers:
+            Set-Cookie:
+              description: The refresh token, for browsers only
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Session' }
@@ -310,6 +342,18 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          description: Leave out for both
+          schema: { type: string, enum: [read, unread] }
+        - name: from
+          in: query
+          description: First day to include, in Accra
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Last day to include, in Accra
+          schema: { type: string, format: date }
       responses:
         '200':
           description: One page
@@ -317,6 +361,15 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/NotificationPage' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /notifications/reads:
+    post:
+      tags: [notifications]
+      operationId: readAllNotifications
+      summary: Mark all as read
+      responses:
+        '204': { description: Read }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /notifications/{notificationId}/reads:
@@ -640,6 +693,11 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ClientKind:
+      name: X-Client
+      in: header
+      description: Browsers send `web` to get the refresh token in a cookie
+      schema: { type: string, enum: [web] }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -791,17 +849,20 @@ components:
 
     RefreshInput:
       type: object
+      description: Phone apps only
       required: [refreshToken]
       properties:
         refreshToken: { type: string }
 
     Session:
       type: object
-      required: [accessToken, accessExpiresAt, refreshToken, sessionExpiresAt]
+      required: [accessToken, accessExpiresAt, sessionExpiresAt]
       properties:
         accessToken: { type: string }
         accessExpiresAt: { type: string, format: date-time }
-        refreshToken: { type: string }
+        refreshToken:
+          type: string
+          description: Always set for phone apps. Missing for browsers, which get it in a cookie
         sessionExpiresAt:
           type: string
           format: date-time
@@ -817,10 +878,14 @@ components:
 
     Me:
       type: object
-      required: [id, memberCode, username, displayName, showRealName, avatarSeed, cohortYear]
+      required: [id, memberCode, phone, username, displayName, showRealName, avatarSeed, cohortYear]
       properties:
         id: { type: string, format: uuid }
         memberCode: { type: string, example: 1MC-00042 }
+        phone:
+          type: string
+          example: '+233241234567'
+          description: The number they sign in with. Only ever shown to the member
         username: { type: string, example: Steady Kente }
         displayName:
           type: string
@@ -915,7 +980,7 @@ components:
 
     LearnItem:
       type: object
-      required: [id, category, title, youtubeId, durationSeconds]
+      required: [id, category, title, youtubeId, durationSeconds, publishedAt]
       properties:
         id: { type: string, format: uuid }
         category: { type: string, example: Investing basics }
@@ -924,6 +989,10 @@ components:
         description: { type: string }
         youtubeId: { type: string, example: dQw4w9WgXcQ }
         durationSeconds: { type: integer }
+        publishedAt:
+          type: string
+          format: date-time
+          description: When the video went up, not when the session was held
 
     LearnItemDetail:
       type: object
@@ -936,7 +1005,7 @@ components:
 
     LearnMaterial:
       type: object
-      required: [id, title, kind, url]
+      required: [id, title, kind, url, createdAt]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
@@ -948,6 +1017,14 @@ components:
           type: string
           format: date-time
           description: Files only. Fetch the item again for a new link after this
+        mimeType:
+          type: string
+          example: application/pdf
+          description: Files only
+        sizeBytes:
+          type: integer
+          description: Files only
+        createdAt: { type: string, format: date-time }
 
     DeviceInput:
       type: object
@@ -1192,10 +1269,11 @@ components:
 
     EvidenceSummary:
       type: object
-      required: [id, mimeType, available]
+      required: [id, mimeType, sizeBytes, available]
       properties:
         id: { type: string, format: uuid }
         mimeType: { type: string }
+        sizeBytes: { type: integer }
         available:
           type: boolean
           description: False once the file is deleted (90 days after the decision)
@@ -1211,6 +1289,7 @@ components:
         month: { $ref: '#/components/schemas/Month' }
         rankBefore: { type: integer }
         rankAfter: { type: integer }
+        badgeAfter: { $ref: '#/components/schemas/RankBadge' }
 
     ContributionPage:
       type: object
@@ -1243,6 +1322,13 @@ components:
           type: array
           items: { $ref: '#/components/schemas/LeaderboardEntry' }
 
+    RankBadge:
+      type: string
+      enum: [winged, grey]
+      description: |
+        Winged down to 7th place, grey from 8th. Missing for members with
+        nothing approved that month
+
     LeaderboardEntry:
       type: object
       required: [rank, displayName, avatarSeed, pacePercentBp, movement, isMe]
@@ -1257,6 +1343,7 @@ components:
         medal:
           type: string
           enum: [gold, silver, bronze]
+        badge: { $ref: '#/components/schemas/RankBadge' }
         displayName: { type: string, example: Josiah K. }
         avatarSeed: { type: string }
         pacePercentBp: { type: integer, example: 12000 }

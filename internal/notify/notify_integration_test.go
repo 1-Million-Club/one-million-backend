@@ -215,7 +215,7 @@ func TestInbox(t *testing.T) {
 	var titles []string
 	cursor := ""
 	for {
-		p, err := f.svc.List(t.Context(), m, cursor, 2)
+		p, err := f.svc.List(t.Context(), m, cursor, 2, notify.Filter{})
 		if err != nil || p.Unread != 5 {
 			t.Fatalf("%+v, %v", p, err)
 		}
@@ -230,7 +230,7 @@ func TestInbox(t *testing.T) {
 		t.Errorf("order %v", titles)
 	}
 
-	p, _ := f.svc.List(t.Context(), m, "", 1)
+	p, _ := f.svc.List(t.Context(), m, "", 1, notify.Filter{})
 	for range 2 {
 		if err := f.svc.MarkRead(t.Context(), m, p.Items[0].ID); err != nil {
 			t.Fatal(err)
@@ -239,11 +239,40 @@ func TestInbox(t *testing.T) {
 	if err := f.svc.MarkRead(t.Context(), m, theirs); !errors.Is(err, notify.ErrNotFound) {
 		t.Errorf("reading someone else's: %v", err)
 	}
-	if p, err := f.svc.List(t.Context(), m, "", 1); err != nil || p.Unread != 4 || p.Items[0].ReadAt == nil {
+	if p, err := f.svc.List(t.Context(), m, "", 1, notify.Filter{}); err != nil || p.Unread != 4 || p.Items[0].ReadAt == nil {
 		t.Errorf("after reading: %+v, %v", p, err)
 	}
-	if _, err := f.svc.List(t.Context(), m, "nonsense", 1); err == nil {
+	if _, err := f.svc.List(t.Context(), m, "nonsense", 1, notify.Filter{}); err == nil {
 		t.Error("a bad cursor was accepted")
+	}
+
+	count := func(who string, filter notify.Filter) int {
+		t.Helper()
+		p, err := f.svc.List(t.Context(), who, "", 0, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(p.Items)
+	}
+	yes, no := true, false
+	today, tomorrow := f.now, f.now.AddDate(0, 0, 1)
+	for name, c := range map[string]struct {
+		filter notify.Filter
+		want   int
+	}{
+		"read": {notify.Filter{Read: &yes}, 1}, "unread": {notify.Filter{Read: &no}, 4},
+		"today, both ends included": {notify.Filter{From: &today, To: &today}, 5}, "from tomorrow": {notify.Filter{From: &tomorrow}, 0},
+	} {
+		if got := count(m, c.filter); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+
+	if err := f.svc.MarkAllRead(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if mine, others := count(m, notify.Filter{Read: &no}), count(other, notify.Filter{Read: &no}); mine != 0 || others != 1 {
+		t.Errorf("after reading all: %d of mine unread, %d of theirs", mine, others)
 	}
 }
 

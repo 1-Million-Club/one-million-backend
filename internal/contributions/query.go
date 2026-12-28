@@ -66,7 +66,7 @@ func (s *Service) decorate(ctx context.Context, list []Contribution) error {
 	}
 
 	rows, err := s.db.Query(ctx,
-		`SELECT l.contribution_id, e.id, e.mime_type, e.deleted_at IS NULL AND e.uploaded_at IS NOT NULL
+		`SELECT l.contribution_id, e.id, e.mime_type, e.size_bytes, e.deleted_at IS NULL AND e.uploaded_at IS NOT NULL
 		 FROM contribution_evidence_link l JOIN evidence e ON e.id = l.evidence_id
 		 WHERE l.contribution_id = ANY($1::uuid[]) AND l.is_current
 		 ORDER BY l.attached_at, e.id`, ids)
@@ -76,7 +76,7 @@ func (s *Service) decorate(ctx context.Context, list []Contribution) error {
 	for rows.Next() {
 		var cid string
 		var e Evidence
-		if err := rows.Scan(&cid, &e.ID, &e.MimeType, &e.Available); err != nil {
+		if err := rows.Scan(&cid, &e.ID, &e.MimeType, &e.SizeBytes, &e.Available); err != nil {
 			rows.Close()
 			return err
 		}

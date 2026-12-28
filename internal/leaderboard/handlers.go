@@ -67,5 +67,9 @@ func entryToAPI(e *Entry, viewer string) appapi.LeaderboardEntry {
 		m := appapi.LeaderboardEntryMedal(e.Medal)
 		out.Medal = &m
 	}
+	if name := e.Badge(); name != "" {
+		b := appapi.RankBadge(name)
+		out.Badge = &b
+	}
 	return out
 }

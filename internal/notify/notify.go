@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
+	"github.com/1-Million-Club/one-million-backend/internal/members"
 	"github.com/1-Million-Club/one-million-backend/internal/platform/httpx"
 )
 
@@ -115,11 +116,11 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, messages ...Message) (i
 		return 0, nil
 	}
 	n := len(messages)
-	members, types, titles, bodies := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	memberIDs, types, titles, bodies := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	contributions, months := make([]*string, n), make([]*time.Time, n)
 	for i := range messages {
 		m := &messages[i]
-		members[i], types[i], titles[i], bodies[i] = m.MemberID, m.Type, m.Title, m.Body
+		memberIDs[i], types[i], titles[i], bodies[i] = m.MemberID, m.Type, m.Title, m.Body
 		if m.ContributionID != "" {
 			contributions[i] = &m.ContributionID
 		}
@@ -130,7 +131,7 @@ func (s *Service) Create(ctx context.Context, tx pgx.Tx, messages ...Message) (i
 	rows, err := tx.Query(ctx,
 		`INSERT INTO notification (member_id, type, title, body, contribution_id, leaderboard_month, created_at)
 		 SELECT *, $7::timestamptz FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::uuid[], $6::date[])
-		 ON CONFLICT DO NOTHING RETURNING id`, members, types, titles, bodies, contributions, months, s.now())
+		 ON CONFLICT DO NOTHING RETURNING id`, memberIDs, types, titles, bodies, contributions, months, s.now())
 	if err != nil {
 		return 0, fmt.Errorf("notify: writing: %w", err)
 	}
@@ -160,8 +161,23 @@ type Page struct {
 
 const defaultLimit = 20
 
+// Filter narrows the inbox. Nil fields don't.
+type Filter struct {
+	Read     *bool
+	From, To *time.Time // whole days in Accra, both included
+}
+
+// dayStart is midnight in Accra on a date, plus some days.
+func dayStart(d *time.Time, plus int) *time.Time {
+	if d == nil {
+		return nil
+	}
+	t := time.Date(d.Year(), d.Month(), d.Day()+plus, 0, 0, 0, 0, members.Accra)
+	return &t
+}
+
 // List pages through a member's inbox.
-func (s *Service) List(ctx context.Context, memberID, cursor string, limit int) (Page, error) {
+func (s *Service) List(ctx context.Context, memberID, cursor string, limit int, f Filter) (Page, error) {
 	if limit <= 0 || limit > 100 {
 		limit = defaultLimit
 	}
@@ -176,7 +192,10 @@ func (s *Service) List(ctx context.Context, memberID, cursor string, limit int) 
 		`SELECT id, type, title, body, contribution_id, leaderboard_month, created_at, read_at FROM notification
 		 WHERE member_id = $1 AND ($2::uuid IS NULL OR (created_at, id) <
 		       (SELECT c.created_at, c.id FROM notification c WHERE c.id = $2 AND c.member_id = $1))
-		 ORDER BY created_at DESC, id DESC LIMIT $3`, memberID, after, limit+1)
+		   AND ($4::boolean IS NULL OR (read_at IS NOT NULL) = $4)
+		   AND ($5::timestamptz IS NULL OR created_at >= $5)
+		   AND ($6::timestamptz IS NULL OR created_at < $6)
+		 ORDER BY created_at DESC, id DESC LIMIT $3`, memberID, after, limit+1, f.Read, dayStart(f.From, 0), dayStart(f.To, 1))
 	if err != nil {
 		return Page{}, err
 	}
@@ -190,6 +209,12 @@ func (s *Service) List(ctx context.Context, memberID, cursor string, limit int) 
 	}
 	p.Unread, err = Unread(ctx, s.db, memberID)
 	return p, err
+}
+
+// MarkAllRead marks everything in the inbox read.
+func (s *Service) MarkAllRead(ctx context.Context, memberID string) error {
+	_, err := s.db.Exec(ctx, `UPDATE notification SET read_at = $2 WHERE member_id = $1 AND read_at IS NULL`, memberID, s.now())
+	return err
 }
 
 // Unread counts a member's unread messages.

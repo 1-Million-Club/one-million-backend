@@ -26,13 +26,14 @@ var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 -]{1,22}[A-Za-z
 
 // Profile is what a member sees about themselves.
 type Profile struct {
-	ID, Code, Name, Username string
-	ShowRealName             bool
-	AvatarSeed               string
-	CohortYear               int
-	IntakeLabel              *string
-	TargetMonth              *time.Time
-	Active                   bool
+	ID, Code, Phone string
+	Name, Username  string
+	ShowRealName    bool
+	AvatarSeed      string
+	CohortYear      int
+	IntakeLabel     *string
+	TargetMonth     *time.Time
+	Active          bool
 }
 
 // DisplayName is what other members see: the username, or "Josiah K." if the
@@ -53,13 +54,13 @@ func DisplayName(name, username string, showReal bool) string {
 func (s *Service) Profile(ctx context.Context, memberID string) (Profile, error) {
 	p := Profile{ID: memberID}
 	err := s.db.QueryRow(ctx,
-		`SELECT m.code, m.name, m.username, m.show_real_name, m.avatar_seed, m.intake_label, m.target_month,
+		`SELECT m.code, m.phone, m.name, m.username, m.show_real_name, m.avatar_seed, m.intake_label, m.target_month,
 		        coalesce(max(c.year), m.intake_year), coalesce(bool_or(c.year = $2 AND p.status = 'active'), false)
 		 FROM member m
 		 LEFT JOIN membership_period p ON p.member_id = m.id
 		 LEFT JOIN cohort c ON c.id = p.cohort_id
 		 WHERE m.id = $1 GROUP BY m.id`, memberID, s.now().In(Accra).Year()).
-		Scan(&p.Code, &p.Name, &p.Username, &p.ShowRealName, &p.AvatarSeed, &p.IntakeLabel, &p.TargetMonth, &p.CohortYear, &p.Active)
+		Scan(&p.Code, &p.Phone, &p.Name, &p.Username, &p.ShowRealName, &p.AvatarSeed, &p.IntakeLabel, &p.TargetMonth, &p.CohortYear, &p.Active)
 	return p, err
 }
 

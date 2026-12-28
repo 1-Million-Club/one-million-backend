@@ -71,6 +71,7 @@ type Fields struct {
 type Evidence struct {
 	ID        string
 	MimeType  string
+	SizeBytes int
 	Available bool
 }
 

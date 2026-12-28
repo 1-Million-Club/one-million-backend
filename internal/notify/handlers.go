@@ -35,7 +35,18 @@ func (h *Handlers) ListNotifications(ctx context.Context, req appapi.ListNotific
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit
 	}
-	page, err := h.svc.List(ctx, p.MemberID, cursor, limit)
+	var f Filter
+	if req.Params.Status != nil {
+		read := *req.Params.Status == appapi.Read
+		f.Read = &read
+	}
+	if req.Params.From != nil {
+		f.From = &req.Params.From.Time
+	}
+	if req.Params.To != nil {
+		f.To = &req.Params.To.Time
+	}
+	page, err := h.svc.List(ctx, p.MemberID, cursor, limit, f)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +90,18 @@ func (h *Handlers) ReadNotification(ctx context.Context, req appapi.ReadNotifica
 		return nil, err
 	}
 	return appapi.ReadNotification204Response{}, nil
+}
+
+// ReadAllNotifications marks the whole inbox read.
+func (h *Handlers) ReadAllNotifications(ctx context.Context, _ appapi.ReadAllNotificationsRequestObject) (appapi.ReadAllNotificationsResponseObject, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.svc.MarkAllRead(ctx, p.MemberID); err != nil {
+		return nil, err
+	}
+	return appapi.ReadAllNotifications204Response{}, nil
 }
 
 // RegisterDevice stores this phone's push token.

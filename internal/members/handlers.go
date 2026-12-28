@@ -72,7 +72,7 @@ func (h *Handlers) SetTarget(ctx context.Context, req appapi.SetTargetRequestObj
 
 func profileToAPI(p *Profile) (appapi.Me, error) {
 	out := appapi.Me{
-		MemberCode: p.Code, Username: p.Username, DisplayName: DisplayName(p.Name, p.Username, p.ShowRealName),
+		MemberCode: p.Code, Phone: p.Phone, Username: p.Username, DisplayName: DisplayName(p.Name, p.Username, p.ShowRealName),
 		ShowRealName: p.ShowRealName, AvatarSeed: p.AvatarSeed, CohortYear: p.CohortYear, IntakeLabel: p.IntakeLabel, IsActive: &p.Active,
 	}
 	if p.TargetMonth != nil {

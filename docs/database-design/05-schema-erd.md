@@ -291,6 +291,8 @@ erDiagram
         text kind "link or file"
         text url
         text object_key
+        text mime_type "files only"
+        integer size_bytes "files only"
         integer position
     }
 

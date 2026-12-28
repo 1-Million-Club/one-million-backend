@@ -64,7 +64,7 @@ func toAPI(c *Contribution) appapi.Contribution {
 	changed := c.StatusChangedAt
 	out.StatusChangedAt = &changed
 	for i, e := range c.Evidence {
-		out.Evidence[i] = appapi.EvidenceSummary{Id: mustUUID(e.ID), MimeType: e.MimeType, Available: e.Available}
+		out.Evidence[i] = appapi.EvidenceSummary{Id: mustUUID(e.ID), MimeType: e.MimeType, SizeBytes: e.SizeBytes, Available: e.Available}
 	}
 	if r := c.Rejection; r != nil {
 		out.Rejection = &appapi.Rejection{
@@ -79,6 +79,10 @@ func toAPI(c *Contribution) appapi.Contribution {
 	}
 	if i := c.Impact; i != nil {
 		out.LeaderboardImpact = &appapi.LeaderboardImpact{Month: apiMonth(i.Month), RankBefore: i.Before, RankAfter: i.After}
+		if i.Badge != "" {
+			b := appapi.RankBadge(i.Badge)
+			out.LeaderboardImpact.BadgeAfter = &b
+		}
 	}
 	return out
 }

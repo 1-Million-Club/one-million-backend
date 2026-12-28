@@ -209,7 +209,7 @@ The contract is `api/app.yaml` for the mobile app and `api/admin.yaml` for the r
 | `POST /auth/otp-requests` | Sends a code by SMS or WhatsApp if the phone is on the list; otherwise the not-found response, with no message sent |
 | `POST /auth/otp-verifications` | Checks the code. Claimed member: access + refresh tokens. Unclaimed: a 15-minute claim token |
 | `GET /claim`, `POST /claim/confirmations`, `POST /claim/disputes` | Claim token only. Shows name and cohort; confirm returns member tokens; dispute flags it and ends the session |
-| `POST /auth/token-refreshes`, `POST /auth/logouts` | Rotate or revoke |
+| `POST /auth/token-refreshes`, `POST /auth/logouts` | Rotate or revoke. Browsers send `X-Client: web` at sign-in and keep the refresh token in an `HttpOnly` cookie; phone apps get it in the JSON |
 | `GET /me`, `PATCH /me` | Profile, username, name display choice, `displayName`, `avatarSeed` |
 | `POST /me/avatar-shuffles` | New random avatar seed |
 | `PUT /me/target` | Set or change the target month (once per calendar year) |
@@ -225,7 +225,7 @@ The contract is `api/app.yaml` for the mobile app and `api/admin.yaml` for the r
 | `GET /leaderboard?month=` | Own cohort by monthly pace: rank, movement, medal, `displayName`, `avatarSeed`, live or locked. No amounts |
 | `GET /institutions` | Suggestions |
 | `PUT /me/device`, `GET`/`PATCH /me/notification-preferences` | Push (after beta) |
-| `GET /notifications`, `POST /notifications/{id}/reads` | The bell inbox |
+| `GET /notifications`, `POST /notifications/{id}/reads`, `POST /notifications/reads` | The bell inbox, filtered by read, unread or date |
 | `GET /learn/items`, `GET /learn/items/{id}` | Learn catalogue and materials (after beta) |
 
 **Admin (`/admin/v1`, admin token)**
@@ -466,7 +466,7 @@ From the Figma review on 22 December. Things the 1MC design needs before the bet
 - States for pending, rejected (reason and resubmit), withdraw, and "attach proof" on a recorded entry.
 - The not-found screen for unknown numbers, the duplicate-file error, and what a lapsed member sees.
 - Change the 13 MB example file to something under 10 MB.
-- Say what the leaderboard badges are meant to show. The beta plan is gold, silver and bronze for the month's top three.
+- Leaderboard badges, settled on 28 December 2026: winged down to 7th, grey from 8th, none with nothing approved. The API sends `badge`. Gold, silver and bronze still go to the month's top three.
 - Show "Impact: you moved up" only on verified entries.
 
 ## ADRs to write
